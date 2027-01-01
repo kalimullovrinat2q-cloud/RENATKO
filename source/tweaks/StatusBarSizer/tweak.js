@@ -12,8 +12,12 @@
 // -[STUIStatusBar _fixupDisplayItemAttributes] — puts the size and offsets back on the view at once.
 // A display item is recognised by its identifier (e.g. "STUIStatusBarIndicatorQuietModeItem/quietMode.quietMode"
 // is the silent-mode bell, the other "STUIStatusBarIndicator*" items are the Focus / Do Not Disturb / sleep
-// indicators, "STUIStatusBarCellularItem/type.type" is "5G+"), so they are found even when the view behind them is
-// a plain image view. Views without a display item (the Duo cluster, older bars) get the transform directly.
+// indicators, "STUIStatusBarCellularItem/type.type" is "5G+"), and by its region: everything in the "leading"
+// region sits next to the clock (silent mode, Focus / Do Not Disturb / sleep, location, carrier name, Live
+// Activity), so it moves and scales together with the clock and stays next to it as in the original layout.
+// Views without a display item (the Duo cluster, older bars) get the transform directly.
+// The clock is scaled around its trailing edge and the icons next to it around their leading edge: a bigger clock
+// grows to the left, away from the Focus / Live Activity icons, so the gap between them stays the original one.
 // Control Center and Cover Sheet bars are left alone: their items sit in their own glass containers and a shift
 // there pushes the battery out of its capsule.
 // Hooks on the status bar layout and the clock/battery text schedule a new search when SpringBoard rebuilds views.
@@ -30,7 +34,7 @@ const FALLBACK = {
   cellular: ["STUIStatusBarCellularSignalView", "STUIStatusBarCellularItemView", "STUIStatusBarSignalView"],
 };
 // Status bars of system overlays: their items live in their own clipped glass containers.
-const OVERLAY_HINTS = ["controlcenter", "ccui", "coversheet", "notificationcenter", "lockscreen"];
+const OVERLAY_HINTS = ["controlcenter", "ccui", "coversheet", "notificationcenter", "lockscreen", "headerpocket"];
 
 let active = true;
 let current = readSettings();
@@ -44,6 +48,7 @@ let loggedError = "";
 let lastSummary = "";
 let lastDiscoverAt = 0;
 let discoverPending = false;
+let ticks = 0;
 
 function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
 
@@ -66,9 +71,16 @@ function readSettings() {
   return out;
 }
 
-function transformOf(settings) {
+// anchor: "trail" keeps the trailing edge in place (the clock grows to the left), "lead" keeps the leading edge in
+// place (the icons next to the clock grow to the right), "" scales around the centre.
+function transformOf(settings, anchor, width) {
   const scale = settings.size / 100;
-  return [scale, 0, 0, scale, settings.x, settings.y];
+  let x = settings.x;
+  if (width > 0) {
+    if (anchor === "trail") x -= (scale - 1) * width / 2;
+    else if (anchor === "lead") x += (scale - 1) * width / 2;
+  }
+  return [scale, 0, 0, scale, x, settings.y];
 }
 
 function sameTransform(a, b) {
@@ -132,6 +144,32 @@ function textOf(view) {
     if (typeof value === "string") return value;
   }
   return null;
+}
+
+function viewWidth(view) {
+  try {
+    if (!view || !view.respondsToSelector_("bounds")) return 0;
+    const bounds = view.bounds();
+    if (bounds && bounds.length >= 4) {
+      const width = Number(bounds[2]);
+      if (Number.isFinite(width) && width > 0) return width;
+    }
+  } catch (e) {}
+  return 0;
+}
+
+// The clock itself (as opposed to the indicators next to it): the time item or a string view showing the time.
+function isTimeItem(ident, view) {
+  const text = String(ident || "").toLowerCase();
+  if (text.indexOf("time") >= 0) return true;
+  if (!view) return false;
+  const name = classOf(view);
+  if (name.indexOf("TimeItemView") >= 0) return true;
+  if (name.indexOf("StringView") >= 0) {
+    const value = textOf(view);
+    if (value !== null && clockLike(value)) return true;
+  }
+  return false;
 }
 
 function categoryFromName(name) {
@@ -246,25 +284,64 @@ function displayHidden(di) {
   return false;
 }
 
-// The class of an overlay window/view the element lives in, or "" for the normal status bar.
+// The region a display item is laid out in ("leading", "trailing", "expandedLeading", ...).
+function regionName(di) {
+  let text = "";
+  try {
+    if (!di.respondsToSelector_("region")) return "";
+    const region = di.region();
+    if (!region) return "";
+    if (region.respondsToSelector_("identifier")) {
+      const ident = region.identifier();
+      if (typeof ident === "string") text = ident;
+    }
+    if (!text && region.respondsToSelector_("description")) {
+      const desc = region.description();
+      if (typeof desc === "string") text = desc;
+    }
+  } catch (e) { text = ""; }
+  return text;
+}
+
+function overlayName(name) {
+  const low = String(name || "").toLowerCase();
+  if (!low) return "";
+  for (let i = 0; i < OVERLAY_HINTS.length; i++) if (low.indexOf(OVERLAY_HINTS[i]) >= 0) return name;
+  return "";
+}
+
+// The class of an overlay window/view the element lives in, or "" for the normal status bar. Control Center keeps
+// its status bar inside CCUIStatusBar / CCUIHeaderPocketView in a window whose root view controller is CCUI*.
 function overlayOf(view) {
   if (!view) return "";
   let current = view;
   let windowChecked = false;
-  for (let depth = 0; current && depth < 12; depth++) {
-    try {
-      const name = classOf(current);
-      const low = name.toLowerCase();
-      for (let i = 0; i < OVERLAY_HINTS.length; i++) if (low.indexOf(OVERLAY_HINTS[i]) >= 0) return name;
-    } catch (e) {}
+  for (let depth = 0; current && depth < 24; depth++) {
+    let name = "";
+    try { name = classOf(current); } catch (e) { name = ""; }
+    const hit = overlayName(name);
+    if (hit) return hit;
     if (!windowChecked) {
       windowChecked = true;
       try {
         const win = current.window();
         if (win) {
           const wn = classOf(win);
-          const low = wn.toLowerCase();
-          for (let i = 0; i < OVERLAY_HINTS.length; i++) if (low.indexOf(OVERLAY_HINTS[i]) >= 0) return wn;
+          const winHit = overlayName(wn);
+          if (winHit) return winHit;
+          if (win.respondsToSelector_("rootViewController")) {
+            let controller = win.rootViewController();
+            for (let i = 0; controller && i < 8; i++) {
+              let controllerName = "";
+              try { controllerName = classOf(controller); } catch (e) { controllerName = ""; }
+              const controllerHit = overlayName(controllerName);
+              if (controllerHit) return controllerHit;
+              if (!controller.respondsToSelector_("parentViewController")) break;
+              const parent = controller.parentViewController();
+              if (!parent || parent === controller) break;
+              controller = parent;
+            }
+          }
         }
       } catch (e) {}
     }
@@ -274,6 +351,9 @@ function overlayOf(view) {
 }
 
 function displayCategory(di) {
+  // Everything in the leading region sits next to the clock — the time itself, silent mode, Focus / Do Not
+  // Disturb / sleep, location, carrier name, Live Activity — so it moves and scales with the clock.
+  if (regionName(di).toLowerCase() === "leading") return "clock";
   const fromText = categoryFromIdentifier(identifierText(di));
   if (fromText) return fromText;
   const view = displayView(di);
@@ -292,6 +372,7 @@ function logItem(text, di, entry) {
   loggedItemsCount++;
   let viewName = "?";
   let windowName = "";
+  let frameName = "";
   try {
     const view = existingView(di);
     const container = view ? view : (di.respondsToSelector_("containerView") ? di.containerView() : null);
@@ -299,10 +380,18 @@ function logItem(text, di, entry) {
       viewName = view ? classOf(view) : "no view";
       const win = container.window();
       if (win) windowName = classOf(win);
+      if (view && view.respondsToSelector_("frame")) {
+        const frame = view.frame();
+        if (frame && frame.length >= 4) {
+          frameName = Math.round(Number(frame[0])) + "," + Math.round(Number(frame[1])) + " " +
+            Math.round(Number(frame[2])) + "x" + Math.round(Number(frame[3]));
+        }
+      }
     }
   } catch (e) {}
+  const region = regionName(di) || "-";
   const state = !entry ? "unused" : entry.skip ? "skip " + entry.skip : entry.cat;
-  log("item:", name, "|", viewName, windowName, "|", state);
+  log("item:", name, "|", region, "|", viewName, windowName, frameName, "|", state);
 }
 
 function adoptView(entry, view) {
@@ -315,10 +404,7 @@ function adoptView(entry, view) {
       displayByView[key] = entry;
     }
   } catch (e) {}
-  if (!entry.checked) {
-    entry.checked = true;
-    entry.skip = overlayOf(view);
-  }
+  if (!entry.skip) entry.skip = overlayOf(view);
 }
 
 function registerDisplay(di) {
@@ -338,29 +424,44 @@ function registerDisplay(di) {
   // The view getter can run _updateComputedTransform again, so the entry may exist by now.
   entry = displayByHash[key];
   if (!entry) {
-    entry = { di: di, cat: category, name: text, view: null, viewKey: "", checked: false, skip: "", applied: false, last: null, lastWant: null, dead: false };
+    entry = {
+      di: di, cat: category, ident: text, name: text, view: null, viewKey: "",
+      skip: "", applied: false, last: null, lastWant: null, dead: false, windowKey: "", checkedTick: 0,
+    };
     displayByHash[key] = entry;
     displays.push(entry);
     let view = existingView(di);
     if (!view) view = displayView(di);
     if (view) adoptView(entry, view);
-    if (!entry.checked) {
+    if (!entry.skip) {
       let container = null;
       try { if (di.respondsToSelector_("containerView")) container = di.containerView(); } catch (e) { container = null; }
-      entry.checked = true;
-      entry.skip = container ? overlayOf(container) : "";
+      if (container) entry.skip = overlayOf(container);
     }
     logItem(text, di, entry);
   }
   return entry;
 }
 
+// The clock keeps its trailing edge in place, the icons next to it their leading edge: the clock grows to the
+// left, the icons to the right, and the gap between them stays the one iOS laid out.
+function anchorOf(entry, category, view) {
+  if (category !== "clock") return "";
+  return isTimeItem(entry.ident, entry.view || view) ? "trail" : "lead";
+}
+
+function wantOf(entry, view) {
+  const category = entry.cat || entry.name;
+  const anchor = anchorOf(entry, category, view);
+  return transformOf(current[category], anchor, anchor && view ? viewWidth(view) : 0);
+}
+
 function applyDisplay(entry) {
   if (entry.skip || entry.dead) return;
-  const want = transformOf(current[entry.cat]);
   const view = entry.view || existingView(entry.di);
   if (view && !entry.view) adoptView(entry, view);
   if (entry.skip) return;
+  const want = wantOf(entry, view);
   if (!view) {
     entry.applied = !isIdentity(want);
     if (isIdentity(want)) { entry.last = null; entry.lastWant = null; }
@@ -527,7 +628,7 @@ function discover() {
   const list = [];
   for (let e = 0; e < ELEMENTS.length; e++) {
     const name = ELEMENTS[e];
-    for (let i = 0; i < picked[name].length; i++) list.push({ view: picked[name][i].view, name: name, applied: false });
+    for (let i = 0; i < picked[name].length; i++) list.push({ view: picked[name][i].view, name: name, ident: "", di: null, applied: false });
   }
   tracked = list;
 
@@ -552,7 +653,7 @@ function applyItem(item) {
       applyDisplay(entry);
       return;
     }
-    const want = transformOf(current[item.name]);
+    const want = wantOf(item, item.view);
     if (isIdentity(want)) {
       if (item.applied) {
         item.view.setTransform_(IDENTITY);
@@ -607,6 +708,7 @@ function hasAnimations(view) {
 
 function tick() {
   if (!active) return;
+  ticks++;
   if (!tracked.length && !displays.length) {
     scheduleDiscover(0.1);
     return;
@@ -620,7 +722,7 @@ function tick() {
         if (!item.view.window()) stale = true;
         continue;
       }
-      const want = transformOf(current[item.name]);
+      const want = wantOf(item, item.view);
       if (!item.applied && isIdentity(want)) continue;
       if (!item.view.window()) {
         stale = true;
@@ -633,10 +735,31 @@ function tick() {
   }
   for (let i = 0; i < displays.length; i++) {
     const entry = displays[i];
-    if (entry.skip || entry.dead) continue;
-    const want = transformOf(current[entry.cat]);
-    if (isIdentity(want) && !entry.applied) continue;
+    if (entry.dead) continue;
     const view = entry.view || existingView(entry.di);
+    if (!entry.skip && view) {
+      let win = null;
+      try { win = view.window(); } catch (e) { win = null; }
+      if (win) {
+        let winKey = "";
+        try { winKey = String(win.hash()); } catch (e) { winKey = ""; }
+        // Check when the bar moves to another window (Control Center, Cover Sheet) and every 12 s as a safety net.
+        if (winKey !== entry.windowKey || ticks - entry.checkedTick >= 12) {
+          entry.windowKey = winKey;
+          entry.checkedTick = ticks;
+          const hit = overlayOf(view);
+          if (hit) {
+            entry.skip = hit;
+            clearDisplay(entry);
+            log("skip:", entry.name || "(no identifier)", "|", hit);
+            continue;
+          }
+        }
+      }
+    }
+    if (entry.skip) continue;
+    const want = wantOf(entry, view);
+    if (isIdentity(want) && !entry.applied) continue;
     if (!view) continue;
     if (!entry.last) {
       applyDisplay(entry);

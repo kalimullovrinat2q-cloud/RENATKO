@@ -36,6 +36,9 @@ class FakeView {
     this.textValue = options.text ?? null;
     this.identifier = options.identifier ?? null;
     this.label = options.label ?? null;
+    this.boundsValue = options.bounds ?? [0, 0, 0, 0];
+    this.frameValue = options.frame ?? [0, 0, this.boundsValue[2], this.boundsValue[3]];
+    this.rootVC = options.rootViewController ?? null;
   }
   add(child) {
     child.parent = this;
@@ -59,13 +62,28 @@ class FakeView {
   transform() { return this.transformValue.slice(); }
   setTransform_(t) { this.transformValue = Array.from(t); this.transformSets++; }
   layer() { return new FakeLayer(this); }
+  bounds() { return this.boundsValue.slice(); }
+  frame() { return this.frameValue.slice(); }
+  rootViewController() { return this.rootVC; }
   respondsToSelector_(sel) {
     if (sel === "text") return this.textValue !== null;
-    return sel === "accessibilityIdentifier" || sel === "accessibilityLabel" || sel === "layer";
+    if (sel === "rootViewController") return this.rootVC !== null;
+    return sel === "accessibilityIdentifier" || sel === "accessibilityLabel" || sel === "layer"
+      || sel === "bounds" || sel === "frame" || sel === "window";
   }
   text() { return this.textValue; }
   accessibilityIdentifier() { return this.identifier; }
   accessibilityLabel() { return this.label; }
+}
+
+class FakeViewController {
+  constructor(className, parent = null) {
+    this.className = className;
+    this.parent = parent;
+  }
+  class() { return this.className; }
+  respondsToSelector_(sel) { return sel === "parentViewController"; }
+  parentViewController() { return this.parent; }
 }
 
 // CGAffineTransformConcat(a, b) = a * b
@@ -87,6 +105,14 @@ class FakeIdentifier {
   respondsToSelector_(sel) { return sel === "stringRepresentation" || sel === "description"; }
 }
 
+// STUIStatusBarRegion: the display item knows the region it is laid out in ("leading", "trailing", ...).
+class FakeRegion {
+  constructor(name) { this.name = name; }
+  identifier() { return this.name; }
+  description() { return `<STUIStatusBarRegion: ${this.name}>`; }
+  respondsToSelector_(sel) { return sel === "identifier" || sel === "description"; }
+}
+
 // STUIStatusBarDisplayItem: computes the view's transform, like SystemStatusUI does:
 // view.transform = dynamicScale * viewTransform * transform (or dynamicHiding while hidden).
 // viewTransform is SpringBoard's own state: the tweak must not write it, it composes onto view.transform.
@@ -96,6 +122,7 @@ class FakeDisplayItem {
     this.id = env.nextId++;
     this.className = "STUIStatusBarDisplayItem";
     this.identifierText = options.identifier ?? "";
+    this.regionValue = options.region ? new FakeRegion(options.region) : null;
     this.viewValue = options.view ?? null;
     this.makeView = options.makeView ?? null;
     this.container = options.container ?? null;
@@ -110,6 +137,7 @@ class FakeDisplayItem {
   }
   hash() { return this.id; }
   identifier() { return new FakeIdentifier(this.identifierText); }
+  region() { return this.regionValue; }
   containerView() { return this.container; }
   view() {
     this.viewCalls++;
@@ -146,6 +174,7 @@ class FakeDisplayItem {
     this.viewValue.transformValue = concat(this.dynamicScaleValue, concat(this.viewTransformValue, this.transformValue));
   }
   respondsToSelector_(sel) {
+    if (sel === "region") return this.regionValue !== null;
     return sel === "identifier" || sel === "containerView" || sel === "view" || sel === "viewTransform" || sel === "setViewTransform:"
       || sel === "transform" || sel === "dynamicallyHidden" || sel === "valueForKey:";
   }
@@ -296,19 +325,28 @@ function displayScene(env) {
   return { win, bar, fg, clock, bell, cellular, network, battery, percent, items };
 }
 
+// The site's "Like 18 Pro Max" preset: sizes only, no offsets — the clock and the icons next to it keep the
+// positions iOS gives them.
 function applyPreset(env) {
   env.setPref("clockSize", 105);
-  env.setPref("clockX", -10);
+  env.setPref("clockX", 0);
   env.setPref("clockY", 0);
   env.setPref("batterySize", 110);
-  env.setPref("batteryX", 10);
+  env.setPref("batteryX", 0);
   env.setPref("batteryY", 0);
   env.setPref("wifiSize", 105);
-  env.setPref("wifiX", 10);
+  env.setPref("wifiX", 0);
   env.setPref("wifiY", 0);
   env.setPref("cellularSize", 105);
-  env.setPref("cellularX", 10);
+  env.setPref("cellularX", 0);
   env.setPref("cellularY", 0);
+}
+
+function applyOffsets(env) {
+  env.setPref("clockX", -10);
+  env.setPref("batteryX", 10);
+  env.setPref("wifiX", 10);
+  env.setPref("cellularX", 10);
 }
 
 test("classic status bar: size and offsets reach the four elements only", () => {
@@ -443,6 +481,7 @@ test("display items: SpringBoard's transform reset keeps size and offsets", () =
   for (const v of [scene.clock, scene.bell, scene.cellular, scene.network, scene.battery, scene.percent]) assertIdentity(v);
 
   applyPreset(env);
+  applyOffsets(env);
   assertTransform(scene.clock, 1.05, -10, 0);
   assertTransform(scene.bell, 1.05, -10, 0, "the silent-mode bell follows the clock");
   assertTransform(scene.cellular, 1.05, 10, 0);
@@ -480,6 +519,7 @@ test("display items: SpringBoard's own viewTransform animation is kept, not over
   const scene = displayScene(env);
   env.advance(12000);
   applyPreset(env);
+  applyOffsets(env);
   // e.g. the Dynamic Island or Control Center transition animates viewTransform itself
   scene.items.clock.setViewTransform_([0.9, 0, 0, 0.9, 5, 0]);
   assertViewTransform(scene.items.clock, 0.9, 5, 0, "SpringBoard's viewTransform is not overwritten");
@@ -491,6 +531,7 @@ test("display items: SpringBoard's own viewTransform animation is kept, not over
 test("display items: a status bar built after the settings are set gets them at once", () => {
   const env = new FakeEnv().run();
   applyPreset(env);
+  applyOffsets(env);
   // the app's status bar appears later: new views, new display items
   const win = env.view("UIWindow");
   const bar = win.add(env.view("STUIStatusBar"));
@@ -526,6 +567,7 @@ test("display items: switch off clears the transform, switch on applies it again
   const scene = displayScene(env);
   env.advance(12000);
   applyPreset(env);
+  applyOffsets(env);
   assertTransform(scene.clock, 1.05, -10, 0);
   assertTransform(scene.bell, 1.05, -10, 0);
   assertTransform(scene.battery, 1.1, 10, 0);
@@ -569,6 +611,7 @@ test("display items: the identifier names the element; inactive and unrelated it
   assert.equal(offscreen.viewCalls, 0, "the view of an inactive display item is never asked for");
 
   applyPreset(env);
+  applyOffsets(env);
   assertTransform(bell, 1.05, -10, 0, "quiet-mode bell is the clock");
   assertTransform(wifi, 1.05, 10, 0, "wifi item by identifier");
   assertTransform(cellular, 1.05, 10, 0, "cellular item by view class");
@@ -581,6 +624,7 @@ test("display items: the identifier names the element; inactive and unrelated it
 test("display items: a view created lazily inside the hook is registered once", () => {
   const env = new FakeEnv().run();
   applyPreset(env);
+  applyOffsets(env);
   const win = env.view("UIWindow");
   const bar = win.add(env.view("STUIStatusBar"));
   const fg = bar.add(env.view("STUIStatusBarForegroundView"));
@@ -614,6 +658,7 @@ test("display items: the tick puts the transform back after SpringBoard overwrit
   const scene = displayScene(env);
   env.advance(12000);
   applyPreset(env);
+  applyOffsets(env);
   assertTransform(scene.clock, 1.05, -10, 0);
 
   // SpringBoard sets the view's transform itself, without going through the display item
@@ -677,6 +722,7 @@ test("Focus, Do Not Disturb, sleep and silent indicators follow the clock", () =
   for (const item of items) item._updateComputedTransform();
   env.advance(12000);
   applyPreset(env);
+  applyOffsets(env);
   for (const v of [clock, quiet, silence, focus, sleep, alarm, hint]) assertTransform(v, 1.05, -10, 0, "mode indicators travel with the clock");
 });
 
@@ -813,6 +859,159 @@ test("every element has the three settings the tweak reads", () => {
     for (const suffix of ["Size", "X", "Y"]) assert.ok(keys.has(name + suffix), `${name}${suffix} missing in package.json`);
   }
   assert.equal(pkg.id, "com.renatko.statusbarsizer");
+});
+
+test("leading region: every icon next to the clock follows the clock, even with an unknown identifier", () => {
+  const env = new FakeEnv().run();
+  const win = env.view("UIWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const clock = fg.add(env.view("STUIStatusBarStringView", { text: "8:27" }));
+  // plain image views: nothing in the class name, the identifier is not one the tweak knows
+  const moon = fg.add(env.view("STUIStatusBarImageView"));
+  const live = fg.add(env.view("STUIStatusBarImageView"));
+  const wifi = fg.add(env.view("STUIStatusBarWifiSignalIconView"));
+  const battery = fg.add(env.view("STUIStatusBarStaticBatteryView"));
+  // an item of the trailing region the tweak knows nothing about
+  const trailingUnknown = fg.add(env.view("STUIStatusBarImageView"));
+  env.roots.push(win);
+  const items = {
+    clock: env.displayItem({ identifier: "STUIStatusBarTimeItem/time.time", region: "leading", view: clock, container: fg }),
+    moon: env.displayItem({ identifier: "STUIStatusBarSomeModeItem/moon.moon", region: "leading", view: moon, container: fg }),
+    live: env.displayItem({ identifier: "STUIStatusBarLiveActivityItem/leading.leading", region: "leading", view: live, container: fg }),
+    wifi: env.displayItem({ identifier: "STUIStatusBarWifiItem/icon.icon", region: "trailing", view: wifi, container: fg }),
+    battery: env.displayItem({ identifier: "STUIStatusBarBatteryItem/staticIcon.staticIcon", region: "trailing", view: battery, container: fg }),
+    trailingUnknown: env.displayItem({ identifier: "STUIStatusBarSomethingItem/other.other", region: "trailing", view: trailingUnknown, container: fg }),
+  };
+  for (const key of Object.keys(items)) items[key]._updateComputedTransform();
+  env.advance(12000);
+  applyPreset(env);
+  assertTransform(clock, 1.05, 0, 0, "the clock keeps its original position");
+  assertTransform(moon, 1.05, 0, 0, "the Focus / Do Not Disturb moon travels with the clock");
+  assertTransform(live, 1.05, 0, 0, "the Live Activity icon travels with the clock");
+  assertTransform(wifi, 1.05, 0, 0);
+  assertTransform(battery, 1.1, 0, 0);
+  assertIdentity(trailingUnknown, "an unknown item of the trailing region is left alone");
+
+  env.setPref("clockX", 15);
+  assertTransform(clock, 1.05, 15, 0);
+  assertTransform(moon, 1.05, 15, 0, "the icons move together with the clock, the gap stays the original one");
+  assertTransform(live, 1.05, 15, 0);
+  assertTransform(wifi, 1.05, 0, 0);
+  assertTransform(battery, 1.1, 0, 0);
+  assert.match(env.logs.join("\n"), /item: STUIStatusBarSomeModeItem\/moon\.moon \| leading \| STUIStatusBarImageView UIWindow .*\| clock/);
+});
+
+test("the clock grows to the left, the icons next to it to the right, so the gap stays as in iOS", () => {
+  const env = new FakeEnv().run();
+  const win = env.view("UIWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const clock = fg.add(env.view("STUIStatusBarStringView", { text: "8:27", bounds: [0, 0, 36, 14] }));
+  const moon = fg.add(env.view("STUIStatusBarImageView", { bounds: [0, 0, 13, 13] }));
+  const battery = fg.add(env.view("STUIStatusBarStaticBatteryView", { bounds: [0, 0, 29, 14] }));
+  env.roots.push(win);
+  const items = {
+    clock: env.displayItem({ identifier: "STUIStatusBarTimeItem/time.time", region: "leading", view: clock, container: fg }),
+    moon: env.displayItem({ identifier: "STUIStatusBarIndicatorQuietModeItem/quietMode.quietMode", region: "leading", view: moon, container: fg }),
+    battery: env.displayItem({ identifier: "STUIStatusBarBatteryItem/staticIcon.staticIcon", region: "trailing", view: battery, container: fg }),
+  };
+  for (const key of Object.keys(items)) items[key]._updateComputedTransform();
+  env.advance(12000);
+  env.setPref("clockSize", 150);
+  env.setPref("batterySize", 110);
+  // trailing edge of the clock: centre c, half width 18 -> new right edge = c + 18 * 1.5 + tx = c + 18
+  assertTransform(clock, 1.5, -9, 0, "the clock's trailing edge stays where iOS put it");
+  // leading edge of the moon: centre m, half width 6.5 -> new left edge = m - 6.5 * 1.5 + tx = m - 6.5
+  assertTransform(moon, 1.5, 3.25, 0, "the moon's leading edge stays next to the clock");
+  // the battery is centred: no edge anchor
+  assertTransform(battery, 1.1, 0, 0);
+
+  env.setPref("clockX", -10);
+  env.setPref("clockY", 2);
+  assertTransform(clock, 1.5, -19, 2);
+  assertTransform(moon, 1.5, -6.75, 2);
+});
+
+test("Control Center bars are skipped: CCUI ancestors and a CCUI root view controller", () => {
+  const env = new FakeEnv().run();
+  // Control Center's expanded status bar lives in CCUIStatusBar inside CCUIHeaderPocketView
+  const ccWin = env.view("UIWindow");
+  const pocket = ccWin.add(env.view("CCUIHeaderPocketView"));
+  const ccBar = pocket.add(env.view("CCUIStatusBar"));
+  const bar = ccBar.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const clock = fg.add(env.view("STUIStatusBarStringView", { text: "8:26" }));
+  const network = fg.add(env.view("STUIStatusBarStringView", { text: "5G" }));
+  const wifi = fg.add(env.view("STUIStatusBarWifiSignalIconView"));
+  const battery = fg.add(env.view("STUIStatusBarStaticBatteryView"));
+  // a second window whose root view controller is Control Center's main controller, with plain UIViews only
+  const plainWin = env.view("UIWindow", { rootViewController: new FakeViewController("CCUIMainViewController", new FakeViewController("UIViewController")) });
+  const plainBar = plainWin.add(env.view("STUIStatusBar"));
+  const plainFg = plainBar.add(env.view("STUIStatusBarForegroundView"));
+  const ccBattery = plainFg.add(env.view("STUIStatusBarStaticBatteryView"));
+  // a deeply nested bar (more than 12 views between the item and the CC view)
+  const deepWin = env.view("UIWindow");
+  const deepCC = deepWin.add(env.view("CCUIMainViewControllerView"));
+  let deep = deepCC;
+  for (let i = 0; i < 15; i++) deep = deep.add(env.view("UIView"));
+  const deepFg = deep.add(env.view("STUIStatusBarForegroundView"));
+  const deepClock = deepFg.add(env.view("STUIStatusBarStringView", { text: "8:26" }));
+  env.roots.push(ccWin, plainWin, deepWin);
+  const items = [
+    env.displayItem({ identifier: "STUIStatusBarTimeItem/time.time", region: "leading", view: clock, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarCellularItem/type.type", region: "leading", view: network, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarWifiItem/icon.icon", region: "trailing", view: wifi, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarBatteryItem/staticIcon.staticIcon", region: "trailing", view: battery, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarBatteryItem/plain.plain", view: ccBattery, container: plainFg }),
+    env.displayItem({ identifier: "STUIStatusBarTimeItem/deep.deep", region: "leading", view: deepClock, container: deepFg }),
+  ];
+  for (const item of items) item._updateComputedTransform();
+  env.advance(12000);
+  applyPreset(env);
+  applyOffsets(env);
+  for (const v of [clock, network, wifi, battery, ccBattery, deepClock]) assertIdentity(v, "Control Center keeps its own layout");
+  assert.match(env.logs.join("\n"), /skip CCUIStatusBar/);
+  assert.match(env.logs.join("\n"), /skip CCUIMainViewController/);
+  assert.match(env.logs.join("\n"), /skip CCUIMainViewControllerView/);
+  assert.ok(!/display error:/.test(env.logs.join("\n")));
+});
+
+test("a bar that moves into a Control Center container later is skipped on the next tick", () => {
+  const env = new FakeEnv().run();
+  const win = env.view("UIWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const battery = fg.add(env.view("STUIStatusBarStaticBatteryView"));
+  env.roots.push(win);
+  const item = env.displayItem({ identifier: "STUIStatusBarBatteryItem/staticIcon.staticIcon", view: battery, container: fg });
+  item._updateComputedTransform();
+  env.advance(12000);
+  env.setPref("batterySize", 120);
+  assertTransform(battery, 1.2, 0, 0);
+  // the bar is moved into Control Center's header pocket view
+  const pocket = env.view("CCUIHeaderPocketView");
+  env.roots.push(pocket);
+  pocket.add(win);
+  env.advance(13000);
+  assertIdentity(battery, "the Control Center copy is put back");
+  assert.match(env.logs.join("\n"), /skip: STUIStatusBarBatteryItem\/staticIcon\.staticIcon \| CCUIHeaderPocketView/);
+});
+
+test("site preset keeps the original positions: sizes only, no X offsets", () => {
+  const app = fs.readFileSync(path.join(root, "docs", "app.js"), "utf8");
+  const block = app.match(/const PRESETS = \{[\s\S]*?\n  \};/);
+  assert.ok(block, "PRESETS block in docs/app.js");
+  const expected = { clock: 105, battery: 110, wifi: 105, cellular: 105 };
+  for (const name of Object.keys(expected)) {
+    const row = block[0].match(new RegExp(name + ": \\{ size: (\\d+), x: (-?\\d+), y: (-?\\d+) \\}"));
+    assert.ok(row, `${name} preset row`);
+    assert.equal(Number(row[1]), expected[name], `${name} size`);
+    assert.equal(Number(row[2]), 0, `${name} offset X`);
+    assert.equal(Number(row[3]), 0, `${name} offset Y`);
+  }
+  const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+  assert.ok(!/отступ X \| [−+-]?\d*[1-9]/.test(readme), "README preset table has no X offsets");
 });
 
 test("docs/ source build is in sync and matches the tweak source", () => {

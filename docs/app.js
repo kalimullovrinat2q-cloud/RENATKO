@@ -18,7 +18,7 @@
       metaCount: "1 твик · 12 идей",
       menuAria: "Меню",
       ticker: [
-        "StatusBarSizer 1.3",
+        "StatusBarSizer 1.4",
         "часы · батарея · wi-fi · сотовая связь",
         "размер 50–200%",
         "отступы X/Y в точках",
@@ -32,7 +32,7 @@
       aboutP3: "Первый твик — StatusBarSizer: размер и отступы часов, батареи, Wi-Fi и сотовой связи в статус-баре. Дальше — идеи от скрытия элементов бара до лайт-версий приложений.",
       factPlatform: "Платформа",
       factFormat: "Формат", factFormatV: "jinsb source · JS",
-      factInside: "В репозитории", factInsideV: "StatusBarSizer 1.3 + 12 идей",
+      factInside: "В репозитории", factInsideV: "StatusBarSizer 1.4 + 12 идей",
       factLicense: "Лицензия",
       idStatus: "source online",
       idMini: "jinsb source · repo.json + пакеты",
@@ -46,7 +46,7 @@
       btnReset: "Сбросить всё",
       btnPreset: "Как на 18 Pro Max",
       presetApplied: "Пресет «как на iPhone 18 Pro Max» применён",
-      presetNote: "Пресет «как на iPhone 18 Pro Max»: часы 105 % / −10 pt, батарея 110 % / +10 pt, Wi‑Fi и сотовая 105 % / +10 pt — для iPhone с экраном 402 pt (16 Pro / 17 / 17 Pro / 18 Pro). На самом 18 Pro Max — всё 100 % и 0.",
+      presetNote: "Пресет «как на iPhone 18 Pro Max»: часы 105 %, батарея 110 %, Wi‑Fi и сотовая 105 %, отступы 0 — размеры как у 18 Pro Max, а позиции как в оригинальной iOS: часы растут влево, иконки рядом с ними остаются рядом. Для iPhone с экраном 402 pt (16 Pro / 17 / 17 Pro / 18 Pro). На самом 18 Pro Max — всё 100 % и 0.",
       tweakDesc: "Отдельный твик для статус-бара: меняет размер и отступы четырёх элементов. Всё настраивается ползунками в jinsb и применяется сразу.",
       feat1: "Размер каждого элемента: 50–200 % от оригинала",
       feat2: "Отступы X и Y в точках: до ±40 pt по горизонтали и ±20 pt по вертикали",
@@ -93,7 +93,7 @@
       metaCount: "1 tweak · 12 ideas",
       menuAria: "Menu",
       ticker: [
-        "StatusBarSizer 1.3",
+        "StatusBarSizer 1.4",
         "clock · battery · wi-fi · cellular",
         "size 50–200%",
         "X/Y offsets in points",
@@ -107,7 +107,7 @@
       aboutP3: "The first tweak is StatusBarSizer: size and offsets for the clock, battery, Wi-Fi and cellular signal in the status bar. After that come ideas from hiding bar items to app lite tweaks.",
       factPlatform: "Platform",
       factFormat: "Format", factFormatV: "jinsb source · JS",
-      factInside: "In the repo", factInsideV: "StatusBarSizer 1.3 + 12 ideas",
+      factInside: "In the repo", factInsideV: "StatusBarSizer 1.4 + 12 ideas",
       factLicense: "License",
       idStatus: "source online",
       idMini: "jinsb source · repo.json + packages",
@@ -121,7 +121,7 @@
       btnReset: "Reset all",
       btnPreset: "Like 18 Pro Max",
       presetApplied: "iPhone 18 Pro Max preset applied",
-      presetNote: "iPhone 18 Pro Max preset: clock 105% / −10 pt, battery 110% / +10 pt, Wi‑Fi and cellular 105% / +10 pt — for a 402 pt iPhone (16 Pro / 17 / 17 Pro / 18 Pro). On the 18 Pro Max itself everything stays 100% and 0.",
+      presetNote: "iPhone 18 Pro Max preset: clock 105%, battery 110%, Wi‑Fi and cellular 105%, offsets 0 — 18 Pro Max sizes with original iOS positions: the clock grows to the left and the icons next to it stay next to it. For a 402 pt iPhone (16 Pro / 17 / 17 Pro / 18 Pro). On the 18 Pro Max itself everything stays 100% and 0.",
       tweakDesc: "A standalone status bar tweak: resizes and moves four elements. Everything is set with sliders in jinsb and applies instantly.",
       feat1: "Per-element size: 50–200 % of the original",
       feat2: "X and Y offsets in points: up to ±40 pt horizontally and ±20 pt vertically",
@@ -484,10 +484,10 @@
   };
   const PRESETS = {
     promax: {
-      clock: { size: 105, x: -10, y: 0 },
-      battery: { size: 110, x: 10, y: 0 },
-      wifi: { size: 105, x: 10, y: 0 },
-      cellular: { size: 105, x: 10, y: 0 },
+      clock: { size: 105, x: 0, y: 0 },
+      battery: { size: 110, x: 0, y: 0 },
+      wifi: { size: 105, x: 0, y: 0 },
+      cellular: { size: 105, x: 0, y: 0 },
     },
   };
   const state = {};
