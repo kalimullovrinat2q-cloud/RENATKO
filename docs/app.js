@@ -18,7 +18,7 @@
       metaCount: "1 твик · 12 идей",
       menuAria: "Меню",
       ticker: [
-        "StatusBarSizer 1.4",
+        "StatusBarSizer 1.5",
         "часы · батарея · wi-fi · сотовая связь",
         "размер 50–200%",
         "отступы X/Y в точках",
@@ -32,7 +32,7 @@
       aboutP3: "Первый твик — StatusBarSizer: размер и отступы часов, батареи, Wi-Fi и сотовой связи в статус-баре. Дальше — идеи от скрытия элементов бара до лайт-версий приложений.",
       factPlatform: "Платформа",
       factFormat: "Формат", factFormatV: "jinsb source · JS",
-      factInside: "В репозитории", factInsideV: "StatusBarSizer 1.4 + 12 идей",
+      factInside: "В репозитории", factInsideV: "StatusBarSizer 1.5 + 12 идей",
       factLicense: "Лицензия",
       idStatus: "source online",
       idMini: "jinsb source · repo.json + пакеты",
@@ -49,7 +49,7 @@
       presetNote: "Пресет «как на iPhone 18 Pro Max»: часы 105 %, батарея 110 %, Wi‑Fi и сотовая 105 %, отступы 0 — размеры как у 18 Pro Max, а позиции как в оригинальной iOS: часы растут влево, иконки рядом с ними остаются рядом. Для iPhone с экраном 402 pt (16 Pro / 17 / 17 Pro / 18 Pro). На самом 18 Pro Max — всё 100 % и 0.",
       tweakDesc: "Отдельный твик для статус-бара: меняет размер и отступы четырёх элементов. Всё настраивается ползунками в jinsb и применяется сразу.",
       feat1: "Размер каждого элемента: 50–200 % от оригинала",
-      feat2: "Отступы X и Y в точках: до ±40 pt по горизонтали и ±20 pt по вертикали",
+      feat2: "Отступы X и Y в точках: до ±1000 pt по горизонтали — иконку можно перенести хоть на другую сторону бара — и ±20 pt по вертикали",
       feat3: "Изменения применяются на лету, без респринга",
       feat4: "Классический статус-бар и вертикальный кластер iPhone Duo",
       feat5: "Настройки — в Tweaks → StatusBarSizer, 12 ползунков",
@@ -93,7 +93,7 @@
       metaCount: "1 tweak · 12 ideas",
       menuAria: "Menu",
       ticker: [
-        "StatusBarSizer 1.4",
+        "StatusBarSizer 1.5",
         "clock · battery · wi-fi · cellular",
         "size 50–200%",
         "X/Y offsets in points",
@@ -107,7 +107,7 @@
       aboutP3: "The first tweak is StatusBarSizer: size and offsets for the clock, battery, Wi-Fi and cellular signal in the status bar. After that come ideas from hiding bar items to app lite tweaks.",
       factPlatform: "Platform",
       factFormat: "Format", factFormatV: "jinsb source · JS",
-      factInside: "In the repo", factInsideV: "StatusBarSizer 1.4 + 12 ideas",
+      factInside: "In the repo", factInsideV: "StatusBarSizer 1.5 + 12 ideas",
       factLicense: "License",
       idStatus: "source online",
       idMini: "jinsb source · repo.json + packages",
@@ -124,7 +124,7 @@
       presetNote: "iPhone 18 Pro Max preset: clock 105%, battery 110%, Wi‑Fi and cellular 105%, offsets 0 — 18 Pro Max sizes with original iOS positions: the clock grows to the left and the icons next to it stay next to it. For a 402 pt iPhone (16 Pro / 17 / 17 Pro / 18 Pro). On the 18 Pro Max itself everything stays 100% and 0.",
       tweakDesc: "A standalone status bar tweak: resizes and moves four elements. Everything is set with sliders in jinsb and applies instantly.",
       feat1: "Per-element size: 50–200 % of the original",
-      feat2: "X and Y offsets in points: up to ±40 pt horizontally and ±20 pt vertically",
+      feat2: "X and Y offsets in points: up to ±1000 pt horizontally — enough to move an icon to the other side of the bar — and ±20 pt vertically",
       feat3: "Changes apply on the fly, no respring",
       feat4: "Classic status bar and the iPhone Duo vertical cluster",
       feat5: "Settings live in Tweaks → StatusBarSizer, 12 sliders",
@@ -479,7 +479,7 @@
   const ELEMENTS = ["clock", "battery", "wifi", "cellular"];
   const RANGES = {
     size: { min: 50, max: 200, step: 5, def: 100 },
-    x: { min: -40, max: 40, step: 1, def: 0 },
+    x: { min: -1000, max: 1000, step: 1, def: 0 },
     y: { min: -20, max: 20, step: 1, def: 0 },
   };
   const PRESETS = {

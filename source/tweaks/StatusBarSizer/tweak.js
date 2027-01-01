@@ -64,7 +64,7 @@ function readSettings() {
   for (const name of ELEMENTS) {
     out[name] = {
       size: clamp(readNumber(name + "Size", 100), 50, 200),
-      x: clamp(readNumber(name + "X", 0), -60, 60),
+      x: clamp(readNumber(name + "X", 0), -1000, 1000),
       y: clamp(readNumber(name + "Y", 0), -40, 40),
     };
   }

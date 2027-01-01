@@ -848,9 +848,36 @@ test("out-of-range stored values are clamped", () => {
   const scene = classicScene(env);
   env.advance(2500);
   env.setPref("clockSize", 999);
-  env.setPref("clockX", -500);
+  env.setPref("clockX", -5000);
   env.setPref("clockY", 500);
-  assertTransform(scene.clock, 2, -60, 40);
+  assertTransform(scene.clock, 2, -1000, 40);
+});
+
+test("large X offsets move an icon to the other side of the bar (Wi-Fi next to the clock)", () => {
+  const env = new FakeEnv().run();
+  const scene = classicScene(env);
+  env.advance(2500);
+  env.setPref("wifiSize", 105);
+  env.setPref("wifiX", -260);
+  assertTransform(scene.wifi, 1.05, -260, 0, "Wi-Fi can be moved from the right side to the clock");
+  assertTransform(scene.clock, 1, 0, 0, "the clock stays where it was");
+  assertTransform(scene.battery, 1, 0, 0);
+  assertTransform(scene.cellular, 1, 0, 0);
+
+  // the same on a display item bar: the offset is applied as is, not clamped to the old ±60
+  const win = env.view("UIWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const wifi = fg.add(env.view("STUIStatusBarWifiSignalIconView"));
+  env.roots.push(win);
+  const item = env.displayItem({ identifier: "STUIStatusBarWifiItem/icon.icon", region: "trailing", view: wifi, container: fg });
+  item._updateComputedTransform();
+  env.advance(12000);
+  assertTransform(wifi, 1.05, -260, 0);
+  env.setPref("wifiX", 1000);
+  assertTransform(wifi, 1.05, 1000, 0);
+  env.setPref("wifiX", 5000);
+  assertTransform(wifi, 1.05, 1000, 0, "stored values beyond the slider are clamped to ±1000");
 });
 
 test("every element has the three settings the tweak reads", () => {
@@ -859,6 +886,11 @@ test("every element has the three settings the tweak reads", () => {
     for (const suffix of ["Size", "X", "Y"]) assert.ok(keys.has(name + suffix), `${name}${suffix} missing in package.json`);
   }
   assert.equal(pkg.id, "com.renatko.statusbarsizer");
+  for (const name of ["clock", "battery", "wifi", "cellular"]) {
+    const row = pkg.prefs.find((r) => r.key === name + "X");
+    assert.ok(row, name + "X slider");
+    assert.ok(row.min <= -400 && row.max >= 400, name + "X slider must reach the other side of the bar");
+  }
 });
 
 test("leading region: every icon next to the clock follows the clock, even with an unknown identifier", () => {
