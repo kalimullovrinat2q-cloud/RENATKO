@@ -7,7 +7,7 @@
 - Сайт: https://kalimullovrinat2q-cloud.github.io/RENATKO/
 - Репозиторий: https://github.com/kalimullovrinat2q-cloud/RENATKO
 - Источник для jinsb: тот же адрес, что у сайта
-- Первый твик: **StatusBarSizer 1.0** — размер и отступы часов, батареи, Wi-Fi и сотовой связи в статус-баре
+- Первый твик: **StatusBarSizer 1.1** — размер и отступы часов, батареи, Wi-Fi и сотовой связи в статус-баре
 
 ## Что внутри
 
@@ -58,7 +58,7 @@
 | Сотовая · отступ X | +10 pt |
 | Сотовая · отступ Y | 0 |
 
-Пресет рассчитан на обычный iPhone с экраном 402 pt (17 / 17 Pro / 18 Pro) на iOS 27.0–27.1 и повторяет пропорции 18 Pro Max (440 pt):
+Пресет рассчитан на обычный iPhone с экраном 402 pt (16 Pro / 17 / 17 Pro / 18 Pro) на iOS 27.0–27.1 и повторяет пропорции 18 Pro Max (440 pt):
 
 - Экран 18 Pro Max шире на 38 pt — по 19 pt с каждой стороны от Dynamic Island. Поэтому часы сдвигаются на 10 pt влево, а правая группа иконок — на 10 pt вправо.
 - Элементы статус-бара у 18 Pro Max крупнее (iOS 27 UI Kit): батарея 32×15 против 29,3×13,7 pt (+9–10 %), Wi‑Fi 20,7×15,3 против 19,3×14,3 pt (+7 %), сотовая 20,3×16,3 против 20,3×15 pt (+9 % по высоте), время 18,67 против 17,67 pt (+5,7 %). Отсюда 110 % батарее и 105 % часам, Wi‑Fi и сотовой.
@@ -69,12 +69,12 @@
 ### Как устроен твик
 
 - Написан на JavaScript под API jinsb: `views`, `hook`, `pref`, `onPrefs`, `onSwitch`, `after`, `every`, `log`.
-- **Поиск элементов.** Обходит дерево `STUIStatusBar` → `STUIStatusBarForegroundView` и классифицирует вьюхи по имени класса (`…Battery…`, `…Wifi…`, `…Cellular…`, `…Signal…`). Часы определяются по тексту: `19:43`, `5:48 PM`, `17.48`, `7.40.55 PM`, двухстрочные `19:43\nMon 28/12/2026`. Если элемент лежит вне дерева статус-бара — ищется по известным классам (`STUIStatusBarStaticBatteryView`, `STUIStatusBarBatteryView`, `STUIStatusBarWifiSignalIconView`, `STUIStatusBarWifiView`, `STUIStatusBarCellularSignalView` и т. п.). На iPhone Duo, где элементы кластера могут быть `STUIStatusBarImageView`, тип берётся из `accessibilityIdentifier` / `accessibilityLabel` (в том числе русских: «Сотовые данные», «Батарея», «Заряд», «Часы», «Время»).
+- **Поиск элементов.** Обходит дерево `STUIStatusBar` → `STUIStatusBarForegroundView` и классифицирует вьюхи по имени класса (`…Battery…`, `…Wifi…`, `…Cellular…`, `…Signal…`). Часы определяются по тексту: `19:43`, `5:48 PM`, `17.48`, `7.40.55 PM`, двухстрочные `19:43\nMon 28/12/2026`. Если элемент лежит вне дерева статус-бара — ищется по известным классам (`STUIStatusBarStaticBatteryView`, `STUIStatusBarBatteryView`, `STUIStatusBarWifiSignalIconView`, `STUIStatusBarWifiView`, `STUIStatusBarCellularSignalView` и т. п.). На iPhone Duo, где элементы кластера могут быть `STUIStatusBarImageView`, тип берётся из `accessibilityIdentifier` / `accessibilityLabel` (в том числе русских: «Сотовые данные», «Батарея», «Заряд», «Часы», «Время»). Индикатор тихого режима (колокольчик рядом с часами) считается частью часов и едет вместе с ними; подпись сети (`5G`, `5G+`, `5GA`, `LTE`) и вид `STUIStatusBarDualCellularSignalView` — часть сотовой связи.
 - **Только внешний элемент.** Процент батареи внутри `STUIStatusBarBatteryView` и полоски сигнала внутри `STUIStatusBarWifiView` не масштабируются дважды: выбирается самый внешний подходящий предок.
 - **Трансформация, а не frame.** Auto Layout статус-бара не трогается: каждой вьюхе выставляется `CGAffineTransform` (масштаб вокруг центра + сдвиг в точках) через `setTransform:`. Поэтому элементы можно двигать и увеличивать, не ломая раскладку системы.
 - **Обновления.** Хуки на `layoutSubviews` у `STUIStatusBar` / `STUIStatusBarForegroundView` и на `setText:` / `setAttributedText:` / `applyStyleAttributes:` у `STUIStatusBarStringView` запускают отложенный повторный поиск. Раз в секунду тик проверяет, что элементы всё ещё в окне и трансформация на месте; раз в 12 секунд — страховочный поиск (например, после пересборки статус-бара).
 - **Выключение и нейтральные значения.** `onSwitch(false)` возвращает `CGAffineTransformIdentity`. Если все значения нейтральные (100 %, 0, 0), твик вообще не трогает `transform` вьюх, чтобы не мешать системным анимациям статус-бара.
-- **Лог.** В логе jinsb видно, что нашлось: `[JS com.renatko.statusbarsizer] targets: clock 1, battery 1, wifi 1, cellular 1`.
+- **Лог.** В логе jinsb видно, что нашлось: `[JS com.renatko.statusbarsizer] targets: clock 1, battery 1, wifi 1, cellular 1` и список вьюх статус-бара строкой `bar views: …` — по нему видно, какие классы реально есть на устройстве.
 
 ### Проверка и ограничения
 

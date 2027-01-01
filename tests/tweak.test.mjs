@@ -263,6 +263,48 @@ test("duo cluster: clock, battery ring and indicator views found by accessibilit
   assertIdentity(bell, "the silent-mode indicator is not one of the four elements");
 });
 
+test("iOS 27 real bar: quiet-mode bell follows the clock, dual-SIM signal and 5G+ follow cellular", () => {
+  const env = new FakeEnv().run();
+  const win = env.view("UIWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const clock = fg.add(env.view("STUIStatusBarStringView", { text: "6:29" }));
+  const bell = fg.add(env.view("STUIStatusBarQuietModeImageView"));
+  const cellular = fg.add(env.view("STUIStatusBarDualCellularSignalView"));
+  const cellInner = cellular.add(env.view("STUIStatusBarSignalView"));
+  const network = fg.add(env.view("STUIStatusBarStringView", { text: "5G+" }));
+  const battery = fg.add(env.view("STUIStatusBarStaticBatteryView"));
+  const percent = battery.add(env.view("STUIStatusBarStringView", { text: "55%" }));
+  env.roots.push(win);
+  env.advance(2500);
+  assert.match(env.logs.join("\n"), /bar views: .*STUIStatusBarDualCellularSignalView/);
+  env.setPref("clockSize", 105);
+  env.setPref("clockX", -10);
+  env.setPref("batterySize", 110);
+  env.setPref("batteryX", 10);
+  env.setPref("cellularSize", 105);
+  env.setPref("cellularX", 10);
+  assertTransform(clock, 1.05, -10, 0);
+  assertTransform(bell, 1.05, -10, 0, "the silent-mode bell stays next to the clock");
+  assertTransform(cellular, 1.05, 10, 0);
+  assertTransform(network, 1.05, 10, 0, "the 5G+ label moves and scales with cellular");
+  assertTransform(battery, 1.1, 10, 0);
+  assertIdentity(cellInner, "the signal view inside dual-SIM cellular must not be scaled twice");
+  assertIdentity(percent, "the battery percent label is part of the battery view");
+});
+
+test("clock with a silent-mode attachment is still a clock", () => {
+  const env = new FakeEnv().run();
+  const win = env.view("UIWindow");
+  const fg = win.add(env.view("STUIStatusBarForegroundView"));
+  const clock = fg.add(env.view("STUIStatusBarStringView", { text: "6:29\uFFFC" }));
+  env.roots.push(win);
+  env.advance(2500);
+  env.setPref("clockSize", 105);
+  env.setPref("clockX", -10);
+  assertTransform(clock, 1.05, -10, 0);
+});
+
 test("fallback: views outside the status bar tree are found by class name", () => {
   const env = new FakeEnv().run();
   const win = env.view("UIWindow");

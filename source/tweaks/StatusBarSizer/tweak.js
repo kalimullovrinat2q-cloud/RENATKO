@@ -11,6 +11,7 @@ const ELEMENTS = ["clock", "battery", "wifi", "cellular"];
 const IDENTITY = [1, 0, 0, 1, 0, 0];
 const CLOCK_COLON = /^\s*[\p{L}.\p{Z}]{0,8}\p{Nd}{1,2}:\p{Nd}{2}(:\p{Nd}{2})?\s*[\p{L}.\p{Z}]{0,8}$/u;
 const CLOCK_DOT = /^\s*[\p{L}.\p{Z}]{0,8}\p{Nd}{1,2}\.\p{Nd}{2}(?:\.\p{Nd}{2}\s*[\p{L}.\p{Z}]{0,8}|\s*)$/u;
+const NETWORK_TYPE = /^(?:5G|4G|LTE|3G|2G|NR|GPRS|EDGE|HSPA|H\+|E)(?:A|\+|\s*(?:UC|UW|Plus))?$/i;
 const FALLBACK = {
   clock: ["STUIStatusBarStringView", "STUIStatusBarTimeItemView"],
   battery: ["STUIStatusBarStaticBatteryView", "STUIStatusBarBatteryView", "STUIStatusBarBatteryItemView"],
@@ -65,11 +66,18 @@ function clockLike(text) {
   if (typeof text !== "string" || text.length < 4 || text.length > 64) return false;
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
+    const line = lines[i].replace(/\uFFFC/g, "").trim();
     if (line.length < 4 || line.length > 20) continue;
     if (CLOCK_COLON.test(line) || CLOCK_DOT.test(line)) return true;
   }
   return false;
+}
+
+// The network type ("5G", "5G+", "LTE") is a plain STUIStatusBarStringView next to the signal bars.
+function networkLike(text) {
+  if (typeof text !== "string") return false;
+  const line = text.replace(/\uFFFC/g, "").trim();
+  return line.length > 0 && line.length <= 12 && NETWORK_TYPE.test(line);
 }
 
 function textOf(view) {
@@ -86,6 +94,8 @@ function categoryFromName(name) {
   if (n.indexOf("wifi") >= 0 || n.indexOf("wi-fi") >= 0) return "wifi";
   if (n.indexOf("cellular") >= 0) return "cellular";
   if (n.indexOf("clock") >= 0 || n.indexOf("timeitem") >= 0 || n.indexOf("timeview") >= 0 || n.indexOf("timelabel") >= 0) return "clock";
+  // The silent-mode bell (quiet mode indicator) sits right next to the clock and travels with it.
+  if (n.indexOf("silent") >= 0 || n.indexOf("mute") >= 0 || n.indexOf("quiet") >= 0) return "clock";
   if (n.indexOf("signal") >= 0) return "signal";
   return null;
 }
@@ -107,12 +117,19 @@ function categoryFromHint(view) {
   if (hint.indexOf("wifi") >= 0 || hint.indexOf("wi-fi") >= 0) return "wifi";
   if (hint.indexOf("cellular") >= 0 || hint.indexOf("carrier") >= 0 || hint.indexOf("сотовая") >= 0 || hint.indexOf("сотовые") >= 0) return "cellular";
   if (hint.indexOf("clock") >= 0 || hint.indexOf("часы") >= 0 || hint.indexOf("время") >= 0) return "clock";
+  if (hint.indexOf("silent") >= 0 || hint.indexOf("mute") >= 0 || hint.indexOf("quiet") >= 0 || hint.indexOf("без звука") >= 0 || hint.indexOf("тихий режим") >= 0) return "clock";
   return null;
 }
 
 function classify(view, name) {
   let category = categoryFromName(name);
-  if (!category && name === "STUIStatusBarStringView" && clockLike(textOf(view))) category = "clock";
+  if (!category) {
+    const text = textOf(view);
+    if (text !== null) {
+      if (name.indexOf("StringView") >= 0 && clockLike(text)) category = "clock";
+      else if (networkLike(text)) category = "cellular";
+    }
+  }
   if (!category && name.indexOf("StatusBar") >= 0) category = categoryFromHint(view);
   return category;
 }
@@ -136,6 +153,7 @@ function discover() {
   const spaces = views("STUIStatusBarForegroundView");
   for (let i = 0; i < spaces.length; i++) push(spaces[i], 4);
 
+  const barViews = [];
   while (queue.length && nodes.length < 160) {
     const item = queue.shift();
     const view = item.view;
@@ -143,7 +161,15 @@ function discover() {
     nodes.push({ view: view, name: name, category: classify(view, name) });
     if (item.depth > 0) {
       const kids = view.subviews();
-      if (kids) for (let i = 0; i < kids.length; i++) push(kids[i], item.depth - 1);
+      if (kids) {
+        if (name === "STUIStatusBarForegroundView") {
+          for (let i = 0; i < kids.length; i++) {
+            const kid = classOf(kids[i]);
+            if (barViews.indexOf(kid) < 0) barViews.push(kid);
+          }
+        }
+        for (let i = 0; i < kids.length; i++) push(kids[i], item.depth - 1);
+      }
     }
   }
 
@@ -202,10 +228,10 @@ function discover() {
     } else if (node.category === "cellular") {
       if (!inside(node, c => c === "cellular")) picked.cellular.push(node);
     } else if (node.category === "signal") {
-      if (!inside(node, c => c === "wifi" || c === "signal")) signals.push(node);
+      if (!inside(node, c => c === "wifi" || c === "signal" || c === "cellular")) signals.push(node);
     }
   }
-  if (!picked.cellular.length) picked.cellular = signals;
+  if (signals.length) picked.cellular = picked.cellular.concat(signals);
 
   const list = [];
   for (let e = 0; e < ELEMENTS.length; e++) {
@@ -218,6 +244,7 @@ function discover() {
   if (summary !== lastSummary) {
     lastSummary = summary;
     log("targets:", summary);
+    if (barViews.length) log("bar views:", barViews.join(", "));
   }
 }
 
