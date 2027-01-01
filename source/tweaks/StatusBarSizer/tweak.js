@@ -19,7 +19,10 @@
 // The clock is scaled around its trailing edge and the icons next to it around their leading edge: a bigger clock
 // grows to the left, away from the Focus / Live Activity icons, so the gap between them stays the original one.
 // Control Center and Cover Sheet bars are left alone: their items sit in their own glass containers and a shift
-// there pushes the battery out of its capsule.
+// there pushes the battery out of its capsule. An overlay is recognised by the view/window/root view controller
+// classes (…ControlCenter…, …CCUI…, …CoverSheet…, …LockScreen…), by the bar's mode (STUIStatusBar mode 1 is the
+// expanded Control Center bar) and by "expanded…" regions; the check is repeated when the bar moves to another
+// window, so a bar that goes into Control Center is skipped and a bar that comes back is transformed again.
 // Hooks on the status bar layout and the clock/battery text schedule a new search when SpringBoard rebuilds views.
 
 const ELEMENTS = ["clock", "battery", "wifi", "cellular"];
@@ -256,16 +259,6 @@ function categoryFromIdentifier(text) {
   return null;
 }
 
-// Only an active display item has a container view; its view getter would create a new view otherwise.
-function displayView(di) {
-  try {
-    if (!di.respondsToSelector_("containerView")) return null;
-    if (!di.containerView()) return null;
-    if (!di.respondsToSelector_("view")) return null;
-    return di.view() || null;
-  } catch (e) { return null; }
-}
-
 // The view the display item already owns; never creates one.
 function existingView(di) {
   try {
@@ -310,8 +303,53 @@ function overlayName(name) {
   return "";
 }
 
+// -[STUIStatusBar mode]: 0 is the normal bar, 1 is the expanded bar (Control Center's expanded status bar).
+function barModeOf(di) {
+  try {
+    if (di.respondsToSelector_("region")) {
+      const region = di.region();
+      if (region && region.respondsToSelector_("statusBar")) {
+        const bar = region.statusBar();
+        if (bar && bar.respondsToSelector_("mode")) {
+          const mode = Number(bar.mode());
+          if (Number.isFinite(mode)) return mode;
+        }
+      }
+    }
+  } catch (e) {}
+  return 0;
+}
+
+function rootControllerClass(win) {
+  try {
+    if (!win || !win.respondsToSelector_("rootViewController")) return "";
+    const controller = win.rootViewController();
+    if (!controller) return "";
+    return classOf(controller);
+  } catch (e) { return ""; }
+}
+
+function rootControllerName(win) {
+  try {
+    if (!win || !win.respondsToSelector_("rootViewController")) return "";
+    let controller = win.rootViewController();
+    for (let i = 0; controller && i < 8; i++) {
+      let controllerName = "";
+      try { controllerName = classOf(controller); } catch (e) { controllerName = ""; }
+      const hit = overlayName(controllerName);
+      if (hit) return hit;
+      if (!controller.respondsToSelector_("parentViewController")) break;
+      const parent = controller.parentViewController();
+      if (!parent || parent === controller) break;
+      controller = parent;
+    }
+  } catch (e) {}
+  return "";
+}
+
 // The class of an overlay window/view the element lives in, or "" for the normal status bar. Control Center keeps
-// its status bar inside CCUIStatusBar / CCUIHeaderPocketView in a window whose root view controller is CCUI*.
+// its status bar inside CCUIStatusBar / CCUIHeaderPocketView in a window whose root view controller is CCUI*, and
+// its expanded bar is an STUIStatusBar in mode 1 with items in "expanded…" regions.
 function overlayOf(view) {
   if (!view) return "";
   let current = view;
@@ -321,6 +359,12 @@ function overlayOf(view) {
     try { name = classOf(current); } catch (e) { name = ""; }
     const hit = overlayName(name);
     if (hit) return hit;
+    if (name === "STUIStatusBar" && current.respondsToSelector_("mode")) {
+      try {
+        const mode = Number(current.mode());
+        if (Number.isFinite(mode) && mode !== 0) return "expanded bar";
+      } catch (e) {}
+    }
     if (!windowChecked) {
       windowChecked = true;
       try {
@@ -329,19 +373,8 @@ function overlayOf(view) {
           const wn = classOf(win);
           const winHit = overlayName(wn);
           if (winHit) return winHit;
-          if (win.respondsToSelector_("rootViewController")) {
-            let controller = win.rootViewController();
-            for (let i = 0; controller && i < 8; i++) {
-              let controllerName = "";
-              try { controllerName = classOf(controller); } catch (e) { controllerName = ""; }
-              const controllerHit = overlayName(controllerName);
-              if (controllerHit) return controllerHit;
-              if (!controller.respondsToSelector_("parentViewController")) break;
-              const parent = controller.parentViewController();
-              if (!parent || parent === controller) break;
-              controller = parent;
-            }
-          }
+          const controllerHit = rootControllerName(win);
+          if (controllerHit) return controllerHit;
         }
       } catch (e) {}
     }
@@ -350,13 +383,39 @@ function overlayOf(view) {
   return "";
 }
 
-function displayCategory(di) {
+// The overlay state of a display item, re-evaluated when its view moves to another window and every few seconds:
+// a bar that SpringBoard moves into Control Center / Cover Sheet is skipped, and a bar that comes back to the
+// screen is transformed again (so the main bar can never stay stuck in the stock look).
+function refreshSkip(entry, view, force) {
+  if (entry.baseSkip) { entry.skip = entry.baseSkip; return entry.skip; }
+  if (!view) return entry.skip;
+  let win = null;
+  try { win = view.window(); } catch (e) { win = null; }
+  if (!win) return entry.skip;
+  let winKey = "";
+  try { winKey = String(win.hash()); } catch (e) { winKey = ""; }
+  if (!force && winKey === entry.windowKey) return entry.skip;
+  entry.windowKey = winKey;
+  const hit = overlayOf(view);
+  if (hit !== entry.skip) {
+    entry.skip = hit;
+    if (hit) {
+      clearDisplay(entry);
+      log("skip:", entry.name || "(no identifier)", "|", hit);
+    } else {
+      log("unskip:", entry.name || "(no identifier)");
+    }
+  }
+  return entry.skip;
+}
+
+function displayCategory(di, region) {
   // Everything in the leading region sits next to the clock — the time itself, silent mode, Focus / Do Not
   // Disturb / sleep, location, carrier name, Live Activity — so it moves and scales with the clock.
-  if (regionName(di).toLowerCase() === "leading") return "clock";
+  if (String(region || "").toLowerCase() === "leading") return "clock";
   const fromText = categoryFromIdentifier(identifierText(di));
   if (fromText) return fromText;
-  const view = displayView(di);
+  const view = existingView(di);
   if (view) {
     const category = classify(view, classOf(view));
     if (category === "signal") return "cellular";
@@ -379,7 +438,15 @@ function logItem(text, di, entry) {
     if (container) {
       viewName = view ? classOf(view) : "no view";
       const win = container.window();
-      if (win) windowName = classOf(win);
+      if (win) {
+        windowName = classOf(win);
+        const controller = rootControllerClass(win);
+        if (controller) windowName += "/" + controller;
+        if (win.respondsToSelector_("windowLevel")) {
+          const level = Number(win.windowLevel());
+          if (Number.isFinite(level) && level !== 0) windowName += " lvl=" + Math.round(level);
+        }
+      }
       if (view && view.respondsToSelector_("frame")) {
         const frame = view.frame();
         if (frame && frame.length >= 4) {
@@ -389,7 +456,8 @@ function logItem(text, di, entry) {
       }
     }
   } catch (e) {}
-  const region = regionName(di) || "-";
+  const mode = barModeOf(di);
+  const region = (regionName(di) || "-") + (mode ? " mode " + mode : "");
   const state = !entry ? "unused" : entry.skip ? "skip " + entry.skip : entry.cat;
   log("item:", name, "|", region, "|", viewName, windowName, frameName, "|", state);
 }
@@ -404,7 +472,6 @@ function adoptView(entry, view) {
       displayByView[key] = entry;
     }
   } catch (e) {}
-  if (!entry.skip) entry.skip = overlayOf(view);
 }
 
 function registerDisplay(di) {
@@ -416,7 +483,8 @@ function registerDisplay(di) {
     return entry;
   }
   const text = identifierText(di);
-  const category = displayCategory(di);
+  const region = regionName(di);
+  const category = displayCategory(di, region);
   if (!category) {
     logItem(text, di, null);
     return null;
@@ -425,19 +493,24 @@ function registerDisplay(di) {
   entry = displayByHash[key];
   if (!entry) {
     entry = {
-      di: di, cat: category, ident: text, name: text, view: null, viewKey: "",
-      skip: "", applied: false, last: null, lastWant: null, dead: false, windowKey: "", checkedTick: 0,
+      di: di, cat: category, ident: text, name: text, view: null, viewKey: "", baseSkip: "", skip: "",
+      applied: false, last: null, lastWant: null, dead: false, windowKey: "", checkedTick: 0,
     };
+    if (/^expanded/i.test(region)) entry.baseSkip = "expanded region";
+    else {
+      const mode = barModeOf(di);
+      if (mode !== 0) entry.baseSkip = "expanded bar";
+    }
     displayByHash[key] = entry;
     displays.push(entry);
-    let view = existingView(di);
-    if (!view) view = displayView(di);
+    const view = existingView(di);
     if (view) adoptView(entry, view);
     if (!entry.skip) {
       let container = null;
       try { if (di.respondsToSelector_("containerView")) container = di.containerView(); } catch (e) { container = null; }
-      if (container) entry.skip = overlayOf(container);
+      if (container) entry.skip = entry.baseSkip || overlayOf(container);
     }
+    if (entry.baseSkip) entry.skip = entry.baseSkip;
     logItem(text, di, entry);
   }
   return entry;
@@ -467,6 +540,10 @@ function applyDisplay(entry) {
     if (isIdentity(want)) { entry.last = null; entry.lastWant = null; }
     return;
   }
+  // Not on screen yet (a bar that is being built or moved between windows): leave it alone until it has a window.
+  let win = null;
+  try { win = view.window(); } catch (e) { win = null; }
+  if (!win) return;
   let cur = null;
   try { cur = view.transform(); } catch (e) { entry.dead = true; return; }
   if (!cur || cur.length < 6) return;
@@ -521,7 +598,11 @@ function onComputedTransform(di, orig) {
   try { entry = registerDisplay(di); } catch (e) { logError("register:", e); }
   orig();
   try {
-    if (active && entry && !entry.skip && !entry.dead && !displayHidden(di)) applyDisplay(entry);
+    if (!active || !entry || entry.dead) return;
+    const view = entry.view || existingView(di);
+    if (view && !entry.view) adoptView(entry, view);
+    if (refreshSkip(entry, view, false) || displayHidden(di)) return;
+    applyDisplay(entry);
   } catch (e) { logError("compose:", e); }
 }
 
@@ -706,6 +787,51 @@ function hasAnimations(view) {
   } catch (e) { return false; }
 }
 
+// Puts our transform back on a display item's view after SpringBoard overwrote it directly (not through the
+// display item). Runs four times a second, so a status bar that snaps back to the stock look after an animation
+// (Control Center closing, app switch) gets its size and offsets back right away.
+function restoreEntry(entry) {
+  if (!active || entry.dead || entry.skip) return;
+  const view = entry.view || existingView(entry.di);
+  if (!view) return;
+  if (!entry.view) adoptView(entry, view);
+  if (!entry.last) {
+    const want = wantOf(entry, view);
+    if (!isIdentity(want) || entry.applied) applyDisplay(entry);
+    return;
+  }
+  let cur = null;
+  try { cur = view.transform(); } catch (e) { entry.dead = true; return; }
+  if (!cur || sameTransform(cur, entry.last)) return;
+  if (displayHidden(entry.di)) return;
+  // An animation in flight owns the view's transform for now; the next tick after it ends puts ours back.
+  if (hasAnimations(view)) return;
+  applyDisplay(entry);
+}
+
+function restoreTick() {
+  if (!active) return;
+  for (let i = 0; i < tracked.length; i++) {
+    const item = tracked[i];
+    try {
+      const entry = displayByView[viewKeyOf(item.view)];
+      if (entry) continue;
+      const want = wantOf(item, item.view);
+      if (!item.applied && isIdentity(want)) continue;
+      if (!item.view.window()) continue;
+      if (!sameTransform(item.view.transform(), want)) item.view.setTransform_(want);
+    } catch (e) {}
+  }
+  for (let i = 0; i < displays.length; i++) restoreEntry(displays[i]);
+}
+
+function recheckOverlays() {
+  for (let i = 0; i < displays.length; i++) {
+    displays[i].windowKey = "";
+    displays[i].checkedTick = 0;
+  }
+}
+
 function tick() {
   if (!active) return;
   ticks++;
@@ -722,13 +848,9 @@ function tick() {
         if (!item.view.window()) stale = true;
         continue;
       }
-      const want = wantOf(item, item.view);
-      if (!item.applied && isIdentity(want)) continue;
       if (!item.view.window()) {
-        stale = true;
-        continue;
+        if (!isIdentity(wantOf(item, item.view)) || item.applied) stale = true;
       }
-      if (!sameTransform(item.view.transform(), want)) item.view.setTransform_(want);
     } catch (e) {
       stale = true;
     }
@@ -737,41 +859,17 @@ function tick() {
     const entry = displays[i];
     if (entry.dead) continue;
     const view = entry.view || existingView(entry.di);
-    if (!entry.skip && view) {
-      let win = null;
-      try { win = view.window(); } catch (e) { win = null; }
-      if (win) {
-        let winKey = "";
-        try { winKey = String(win.hash()); } catch (e) { winKey = ""; }
-        // Check when the bar moves to another window (Control Center, Cover Sheet) and every 12 s as a safety net.
-        if (winKey !== entry.windowKey || ticks - entry.checkedTick >= 12) {
-          entry.windowKey = winKey;
-          entry.checkedTick = ticks;
-          const hit = overlayOf(view);
-          if (hit) {
-            entry.skip = hit;
-            clearDisplay(entry);
-            log("skip:", entry.name || "(no identifier)", "|", hit);
-            continue;
-          }
-        }
-      }
-    }
-    if (entry.skip) continue;
-    const want = wantOf(entry, view);
-    if (isIdentity(want) && !entry.applied) continue;
     if (!view) continue;
-    if (!entry.last) {
-      applyDisplay(entry);
-      continue;
+    // Control Center / Cover Sheet: re-check when the bar moves to another window, when it is skipped, and every
+    // 4 seconds as a safety net — a skipped bar can come back (Control Center closes, the shade goes away).
+    const force = !!entry.skip || ticks - entry.checkedTick >= 4;
+    if (force) entry.checkedTick = ticks;
+    refreshSkip(entry, view, force);
+    if (entry.skip) continue;
+    if (!entry.applied) {
+      const want = wantOf(entry, view);
+      if (!isIdentity(want)) applyDisplay(entry);
     }
-    let cur = null;
-    try { cur = view.transform(); } catch (e) { entry.dead = true; continue; }
-    if (!cur || sameTransform(cur, entry.last)) continue;
-    if (displayHidden(entry.di)) continue;
-    // An animation in flight owns the view's transform for now; the next tick after it ends puts ours back.
-    if (hasAnimations(view)) continue;
-    applyDisplay(entry);
   }
   if (stale) scheduleDiscover(0.1);
 }
@@ -796,6 +894,8 @@ function installHooks() {
   if (!displayHooked) log("hook unavailable:", "STUIStatusBarDisplayItem", "_updateComputedTransform");
   const hooks = [
     ["STUIStatusBar", "layoutSubviews"],
+    ["STUIStatusBar", "didMoveToWindow"],
+    ["STUIStatusBar", "setMode:"],
     ["STUIStatusBarForegroundView", "layoutSubviews"],
     ["STUIStatusBarForegroundView", "didMoveToWindow"],
     ["STUIStatusBarStringView", "setText:"],
@@ -803,17 +903,21 @@ function installHooks() {
     ["STUIStatusBarStringView", "applyStyleAttributes:"],
   ];
   for (let i = 0; i < hooks.length; i++) {
-    const ok = hook(hooks[i][0], hooks[i][1], (self, orig) => {
+    const cls = hooks[i][0], sel = hooks[i][1];
+    const ok = hook(cls, sel, (self, orig) => {
       orig();
-      if (active) scheduleDiscover(0.1);
+      if (!active) return;
+      if (cls === "STUIStatusBar" && (sel === "didMoveToWindow" || sel === "setMode:")) recheckOverlays();
+      scheduleDiscover(0.1);
     });
-    if (!ok) log("hook unavailable:", hooks[i][0], hooks[i][1]);
+    if (!ok) log("hook unavailable:", cls, sel);
   }
 }
 
 installHooks();
 discover();
 applyAll();
+every(0.25, restoreTick);
 every(1, tick);
 every(12, () => {
   if (!active) return;

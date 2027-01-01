@@ -39,6 +39,8 @@ class FakeView {
     this.boundsValue = options.bounds ?? [0, 0, 0, 0];
     this.frameValue = options.frame ?? [0, 0, this.boundsValue[2], this.boundsValue[3]];
     this.rootVC = options.rootViewController ?? null;
+    this.modeValue = options.mode ?? null;
+    this.levelValue = options.level ?? 0;
   }
   add(child) {
     child.parent = this;
@@ -65,11 +67,14 @@ class FakeView {
   bounds() { return this.boundsValue.slice(); }
   frame() { return this.frameValue.slice(); }
   rootViewController() { return this.rootVC; }
+  mode() { return this.modeValue; }
+  windowLevel() { return this.levelValue; }
   respondsToSelector_(sel) {
     if (sel === "text") return this.textValue !== null;
     if (sel === "rootViewController") return this.rootVC !== null;
+    if (sel === "mode") return this.modeValue !== null;
     return sel === "accessibilityIdentifier" || sel === "accessibilityLabel" || sel === "layer"
-      || sel === "bounds" || sel === "frame" || sel === "window";
+      || sel === "bounds" || sel === "frame" || sel === "window" || sel === "windowLevel";
   }
   text() { return this.textValue; }
   accessibilityIdentifier() { return this.identifier; }
@@ -107,10 +112,11 @@ class FakeIdentifier {
 
 // STUIStatusBarRegion: the display item knows the region it is laid out in ("leading", "trailing", ...).
 class FakeRegion {
-  constructor(name) { this.name = name; }
+  constructor(name, bar = null) { this.name = name; this.bar = bar; }
   identifier() { return this.name; }
   description() { return `<STUIStatusBarRegion: ${this.name}>`; }
-  respondsToSelector_(sel) { return sel === "identifier" || sel === "description"; }
+  statusBar() { return this.bar; }
+  respondsToSelector_(sel) { return sel === "identifier" || sel === "description" || sel === "statusBar"; }
 }
 
 // STUIStatusBarDisplayItem: computes the view's transform, like SystemStatusUI does:
@@ -122,7 +128,7 @@ class FakeDisplayItem {
     this.id = env.nextId++;
     this.className = "STUIStatusBarDisplayItem";
     this.identifierText = options.identifier ?? "";
-    this.regionValue = options.region ? new FakeRegion(options.region) : null;
+    this.regionValue = options.region ? new FakeRegion(options.region, options.bar ?? null) : null;
     this.viewValue = options.view ?? null;
     this.makeView = options.makeView ?? null;
     this.container = options.container ?? null;
@@ -194,7 +200,7 @@ class FakeEnv {
     this.origCalls = [];
     this.nextId = 1;
     this.methods = {
-      STUIStatusBar: ["layoutSubviews"],
+      STUIStatusBar: ["layoutSubviews", "didMoveToWindow", "setMode:"],
       STUIStatusBarForegroundView: ["layoutSubviews", "didMoveToWindow"],
       STUIStatusBarStringView: ["setText:", "setAttributedText:", "applyStyleAttributes:"],
       STUIStatusBarDisplayItem: ["_updateComputedTransform"],
@@ -628,11 +634,11 @@ test("display items: a view created lazily inside the hook is registered once", 
   const win = env.view("UIWindow");
   const bar = win.add(env.view("STUIStatusBar"));
   const fg = bar.add(env.view("STUIStatusBarForegroundView"));
-  const battery = env.view("STUIStatusBarStaticBatteryView");
+  const battery = fg.add(env.view("STUIStatusBarStaticBatteryView"));
   env.roots.push(win);
   // no identifier: the element is only known once the view getter has created the view (as SystemStatusUI does)
   const item = env.displayItem({ container: fg, makeView: () => battery });
-  item._updateComputedTransform();
+  item.view();
   assertTransform(battery, 1.1, 10, 0);
   assert.equal(item.viewTransformSets, 0, "viewTransform is left to SpringBoard");
   item.setTransform_(IDENTITY);
@@ -1044,6 +1050,77 @@ test("site preset keeps the original positions: sizes only, no X offsets", () =>
   }
   const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
   assert.ok(!/отступ X \| [−+-]?\d*[1-9]/.test(readme), "README preset table has no X offsets");
+});
+
+test("Control Center expanded bar: STUIStatusBar mode 1 and expanded regions are skipped", () => {
+  const env = new FakeEnv().run();
+  const win = env.view("UIWindow");
+  // Control Center's expanded status bar: an STUIStatusBar in mode 1, even in a plain UIWindow with no CCUI views
+  const bar = win.add(env.view("STUIStatusBar", { mode: 1 }));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const clock = fg.add(env.view("STUIStatusBarStringView", { text: "8:26" }));
+  const battery = fg.add(env.view("STUIStatusBarStaticBatteryView"));
+  // the same bar class in mode 0, but items laid out in the expanded regions
+  const bar2 = win.add(env.view("STUIStatusBar"));
+  const fg2 = bar2.add(env.view("STUIStatusBarForegroundView"));
+  const network = fg2.add(env.view("STUIStatusBarStringView", { text: "5G" }));
+  const wifi = fg2.add(env.view("STUIStatusBarWifiSignalIconView"));
+  env.roots.push(win);
+  const items = [
+    env.displayItem({ identifier: "STUIStatusBarTimeItem/time.time", region: "leading", view: clock, container: fg, bar: bar }),
+    env.displayItem({ identifier: "STUIStatusBarBatteryItem/staticIcon.staticIcon", region: "trailing", view: battery, container: fg, bar: bar }),
+    env.displayItem({ identifier: "STUIStatusBarCellularItem/type.type", region: "expandedLeading", view: network, container: fg2, bar: bar2 }),
+    env.displayItem({ identifier: "STUIStatusBarWifiItem/icon.icon", region: "expandedTrailing", view: wifi, container: fg2, bar: bar2 }),
+  ];
+  for (const item of items) item._updateComputedTransform();
+  env.advance(12000);
+  applyPreset(env);
+  applyOffsets(env);
+  for (const v of [clock, battery, network, wifi]) assertIdentity(v, "Control Center's expanded bar keeps its own layout");
+  assert.match(env.logs.join("\n"), /skip expanded bar/);
+  assert.match(env.logs.join("\n"), /skip expanded region/);
+  assert.ok(!/display error:/.test(env.logs.join("\n")));
+});
+
+test("a bar that goes into Control Center and comes back is skipped and then transformed again", () => {
+  const env = new FakeEnv().run();
+  const win = env.view("UIWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const battery = fg.add(env.view("STUIStatusBarStaticBatteryView"));
+  env.roots.push(win);
+  const item = env.displayItem({ identifier: "STUIStatusBarBatteryItem/staticIcon.staticIcon", view: battery, container: fg });
+  item._updateComputedTransform();
+  env.advance(12000);
+  env.setPref("batterySize", 120);
+  env.setPref("batteryX", 15);
+  assertTransform(battery, 1.2, 15, 0);
+
+  // the bar is moved into Control Center's window
+  const ccWin = env.view("SBControlCenterWindow");
+  env.roots.push(ccWin);
+  ccWin.add(win);
+  env.advance(1500);
+  assertIdentity(battery, "the Control Center copy is put back");
+  assert.match(env.logs.join("\n"), /skip: STUIStatusBarBatteryItem\/staticIcon\.staticIcon \| SBControlCenterWindow/);
+
+  // ...and comes back to the main window
+  ccWin.detach(win);
+  env.roots = [win];
+  env.advance(1500);
+  assertTransform(battery, 1.2, 15, 0, "the bar on the main screen is transformed again");
+  assert.match(env.logs.join("\n"), /unskip: STUIStatusBarBatteryItem\/staticIcon\.staticIcon/);
+});
+
+test("a stock transform written directly is restored within a quarter of a second", () => {
+  const env = new FakeEnv().run();
+  const scene = displayScene(env);
+  env.advance(12000);
+  applyPreset(env);
+  assertTransform(scene.clock, 1.05, 0, 0);
+  scene.clock.transformValue = IDENTITY.slice();
+  env.advance(300);
+  assertTransform(scene.clock, 1.05, 0, 0, "the restore tick puts the size back right away");
 });
 
 test("docs/ source build is in sync and matches the tweak source", () => {
