@@ -18,11 +18,12 @@
 // Views without a display item (the Duo cluster, older bars) get the transform directly.
 // The clock is scaled around its trailing edge and the icons next to it around their leading edge: a bigger clock
 // grows to the left, away from the Focus / Live Activity icons, so the gap between them stays the original one.
-// Control Center and Cover Sheet bars are left alone: their items sit in their own glass containers and a shift
-// there pushes the battery out of its capsule. An overlay is recognised by the view/window/root view controller
-// classes (…ControlCenter…, …CCUI…, …CoverSheet…, …LockScreen…), by the bar's mode (STUIStatusBar mode 1 is the
-// expanded Control Center bar) and by "expanded…" regions; the check is repeated when the bar moves to another
-// window, so a bar that goes into Control Center is skipped and a bar that comes back is transformed again.
+// Control Center and Cover Sheet bars get the same sizes but keep their own positions: their items sit in their own
+// glass capsules and the expanded Control Center bar has its own layout, so an offset there pushes the battery out
+// or throws an icon across the panel. An overlay is recognised by the view/window/root view controller classes
+// (…ControlCenter…, …CCUI…, …CoverSheet…, …LockScreen…), by the bar's mode (STUIStatusBar mode 1 is the expanded
+// Control Center bar) and by "expanded…" regions; the check is repeated when the bar moves to another window, so
+// the bar in the shade matches the main bar and the main bar is transformed again as soon as it comes back.
 // Hooks on the status bar layout and the clock/battery text schedule a new search when SpringBoard rebuilds views.
 
 const ELEMENTS = ["clock", "battery", "wifi", "cellular"];
@@ -383,30 +384,25 @@ function overlayOf(view) {
   return "";
 }
 
-// The overlay state of a display item, re-evaluated when its view moves to another window and every few seconds:
-// a bar that SpringBoard moves into Control Center / Cover Sheet is skipped, and a bar that comes back to the
-// screen is transformed again (so the main bar can never stay stuck in the stock look).
-function refreshSkip(entry, view, force) {
-  if (entry.baseSkip) { entry.skip = entry.baseSkip; return entry.skip; }
-  if (!view) return entry.skip;
+// The overlay state of a display item, re-evaluated when its view moves to another window and every few seconds.
+// Overlay bars (Control Center, Cover Sheet / lock screen, the expanded bar) get the same sizes as the main bar
+// but keep their own positions, so an icon never leaves its capsule or flies across the panel.
+function refreshOverlay(entry, view, force) {
+  if (entry.baseOverlay) { entry.overlay = entry.baseOverlay; return entry.overlay; }
+  if (!view) return entry.overlay;
   let win = null;
   try { win = view.window(); } catch (e) { win = null; }
-  if (!win) return entry.skip;
+  if (!win) return entry.overlay;
   let winKey = "";
   try { winKey = String(win.hash()); } catch (e) { winKey = ""; }
-  if (!force && winKey === entry.windowKey) return entry.skip;
+  if (!force && winKey === entry.windowKey) return entry.overlay;
   entry.windowKey = winKey;
   const hit = overlayOf(view);
-  if (hit !== entry.skip) {
-    entry.skip = hit;
-    if (hit) {
-      clearDisplay(entry);
-      log("skip:", entry.name || "(no identifier)", "|", hit);
-    } else {
-      log("unskip:", entry.name || "(no identifier)");
-    }
+  if (hit !== entry.overlay) {
+    entry.overlay = hit;
+    log(hit ? "overlay:" : "plain:", entry.name || "(no identifier)", hit ? "| " + hit : "");
   }
-  return entry.skip;
+  return entry.overlay;
 }
 
 function displayCategory(di, region) {
@@ -458,7 +454,7 @@ function logItem(text, di, entry) {
   } catch (e) {}
   const mode = barModeOf(di);
   const region = (regionName(di) || "-") + (mode ? " mode " + mode : "");
-  const state = !entry ? "unused" : entry.skip ? "skip " + entry.skip : entry.cat;
+  const state = !entry ? "unused" : entry.overlay ? "overlay " + entry.cat : entry.cat;
   log("item:", name, "|", region, "|", viewName, windowName, frameName, "|", state);
 }
 
@@ -493,24 +489,25 @@ function registerDisplay(di) {
   entry = displayByHash[key];
   if (!entry) {
     entry = {
-      di: di, cat: category, ident: text, name: text, view: null, viewKey: "", baseSkip: "", skip: "",
+      di: di, cat: category, ident: text, name: text, view: null, viewKey: "", baseOverlay: "", overlay: "",
       applied: false, last: null, lastWant: null, dead: false, windowKey: "", checkedTick: 0,
     };
-    if (/^expanded/i.test(region)) entry.baseSkip = "expanded region";
+    if (/^expanded/i.test(region)) entry.baseOverlay = "expanded region";
     else {
       const mode = barModeOf(di);
-      if (mode !== 0) entry.baseSkip = "expanded bar";
+      if (mode !== 0) entry.baseOverlay = "expanded bar";
     }
     displayByHash[key] = entry;
     displays.push(entry);
     const view = existingView(di);
     if (view) adoptView(entry, view);
-    if (!entry.skip) {
+    if (!entry.overlay) {
       let container = null;
       try { if (di.respondsToSelector_("containerView")) container = di.containerView(); } catch (e) { container = null; }
-      if (container) entry.skip = entry.baseSkip || overlayOf(container);
+      if (container) entry.overlay = entry.baseOverlay || overlayOf(container);
     }
-    if (entry.baseSkip) entry.skip = entry.baseSkip;
+    if (entry.baseOverlay) entry.overlay = entry.baseOverlay;
+    if (entry.overlay) log("overlay:", entry.name || "(no identifier)", "|", entry.overlay);
     logItem(text, di, entry);
   }
   return entry;
@@ -525,15 +522,17 @@ function anchorOf(entry, category, view) {
 
 function wantOf(entry, view) {
   const category = entry.cat || entry.name;
+  const settings = current[category];
+  // Overlay bars keep their own layout: the same size, centred, no offsets.
+  if (entry.overlay) return transformOf({ size: settings.size, x: 0, y: 0 }, "", 0);
   const anchor = anchorOf(entry, category, view);
-  return transformOf(current[category], anchor, anchor && view ? viewWidth(view) : 0);
+  return transformOf(settings, anchor, anchor && view ? viewWidth(view) : 0);
 }
 
 function applyDisplay(entry) {
-  if (entry.skip || entry.dead) return;
+  if (entry.dead) return;
   const view = entry.view || existingView(entry.di);
   if (view && !entry.view) adoptView(entry, view);
-  if (entry.skip) return;
   const want = wantOf(entry, view);
   if (!view) {
     entry.applied = !isIdentity(want);
@@ -601,7 +600,8 @@ function onComputedTransform(di, orig) {
     if (!active || !entry || entry.dead) return;
     const view = entry.view || existingView(di);
     if (view && !entry.view) adoptView(entry, view);
-    if (refreshSkip(entry, view, false) || displayHidden(di)) return;
+    refreshOverlay(entry, view, false);
+    if (displayHidden(di)) return;
     applyDisplay(entry);
   } catch (e) { logError("compose:", e); }
 }
@@ -671,12 +671,13 @@ function discover() {
   }
 
   // Outermost view of each kind: a battery percent label inside the battery view or signal bars inside the
-  // Wi-Fi view must not be scaled a second time. Overlay bars (Control Center, Cover Sheet) are left alone.
+  // Wi-Fi view must not be scaled a second time. Overlay bars (Control Center, Cover Sheet) are marked: they get
+  // the size only, never the offsets.
   const candidates = [];
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i];
     if (!node.category) continue;
-    if (overlayOf(node.view)) continue;
+    node.overlay = overlayOf(node.view);
     const ancestors = [];
     let parent = node.view.superview();
     for (let d = 0; parent && d < 10; d++) {
@@ -709,7 +710,7 @@ function discover() {
   const list = [];
   for (let e = 0; e < ELEMENTS.length; e++) {
     const name = ELEMENTS[e];
-    for (let i = 0; i < picked[name].length; i++) list.push({ view: picked[name][i].view, name: name, ident: "", di: null, applied: false });
+    for (let i = 0; i < picked[name].length; i++) list.push({ view: picked[name][i].view, name: name, ident: "", di: null, overlay: picked[name][i].overlay, applied: false });
   }
   tracked = list;
 
@@ -729,7 +730,6 @@ function applyItem(item) {
   try {
     const entry = displayByView[viewKeyOf(item.view)];
     if (entry) {
-      if (entry.skip && item.applied) item.view.setTransform_(IDENTITY);
       item.applied = false;
       applyDisplay(entry);
       return;
@@ -776,6 +776,7 @@ function resetAll() {
   for (let i = 0; i < displays.length; i++) clearDisplay(displays[i]);
 }
 
+// Only an animation of the transform itself owns the view's transform; a fade (opacity) does not get in the way.
 function hasAnimations(view) {
   try {
     if (!view.respondsToSelector_("layer")) return false;
@@ -783,7 +784,12 @@ function hasAnimations(view) {
     if (!layer) return false;
     if (!layer.respondsToSelector_("animationKeys")) return false;
     const keys = layer.animationKeys();
-    return !!(keys && keys.length);
+    if (!keys || !keys.length) return false;
+    for (let i = 0; i < keys.length; i++) {
+      const key = String(keys[i]).toLowerCase();
+      if (key.indexOf("transform") >= 0 || key.indexOf("bounds") >= 0 || key.indexOf("position") >= 0) return true;
+    }
+    return false;
   } catch (e) { return false; }
 }
 
@@ -791,7 +797,7 @@ function hasAnimations(view) {
 // display item). Runs four times a second, so a status bar that snaps back to the stock look after an animation
 // (Control Center closing, app switch) gets its size and offsets back right away.
 function restoreEntry(entry) {
-  if (!active || entry.dead || entry.skip) return;
+  if (!active || entry.dead) return;
   const view = entry.view || existingView(entry.di);
   if (!view) return;
   if (!entry.view) adoptView(entry, view);
@@ -860,12 +866,16 @@ function tick() {
     if (entry.dead) continue;
     const view = entry.view || existingView(entry.di);
     if (!view) continue;
-    // Control Center / Cover Sheet: re-check when the bar moves to another window, when it is skipped, and every
-    // 4 seconds as a safety net — a skipped bar can come back (Control Center closes, the shade goes away).
-    const force = !!entry.skip || ticks - entry.checkedTick >= 4;
+    // Control Center / Cover Sheet: re-check when the bar moves to another window, while it is an overlay, and
+    // every 4 seconds as a safety net — the same bar can come back to the main screen (Control Center closes).
+    const force = !!entry.overlay || ticks - entry.checkedTick >= 4;
     if (force) entry.checkedTick = ticks;
-    refreshSkip(entry, view, force);
-    if (entry.skip) continue;
+    const wasOverlay = entry.overlay;
+    refreshOverlay(entry, view, force);
+    if (entry.overlay !== wasOverlay) {
+      applyDisplay(entry);
+      continue;
+    }
     if (!entry.applied) {
       const want = wantOf(entry, view);
       if (!isIdentity(want)) applyDisplay(entry);
@@ -892,6 +902,21 @@ function installHooks() {
     onComputedTransform(self, orig);
   });
   if (!displayHooked) log("hook unavailable:", "STUIStatusBarDisplayItem", "_updateComputedTransform");
+  // -setDynamicallyHidden: is a plain setter and does not recompute the transform, so a bar that comes back from
+  // behind Control Center / the shade would keep the hiding transform until the next layout: put ours back at once.
+  const hiddenHooked = hook("STUIStatusBarDisplayItem", "setDynamicallyHidden:", (self, orig, hidden) => {
+    orig(hidden);
+    if (!active) return;
+    try {
+      const entry = registerDisplay(self);
+      if (!entry || entry.dead) return;
+      const view = entry.view || existingView(self);
+      if (view && !entry.view) adoptView(entry, view);
+      refreshOverlay(entry, view, false);
+      if (!displayHidden(self)) applyDisplay(entry);
+    } catch (e) { logError("hidden:", e); }
+  });
+  if (!hiddenHooked) log("hook unavailable:", "STUIStatusBarDisplayItem", "setDynamicallyHidden:");
   const hooks = [
     ["STUIStatusBar", "layoutSubviews"],
     ["STUIStatusBar", "didMoveToWindow"],

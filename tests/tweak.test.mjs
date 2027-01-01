@@ -156,6 +156,12 @@ class FakeDisplayItem {
   viewTransform() { return this.viewTransformValue.slice(); }
   transform() { return this.transformValue.slice(); }
   dynamicallyHidden() { return this.hidden; }
+  setDynamicallyHidden_(hidden) {
+    const apply = (value) => { this.hidden = !!value; };
+    const fn = this.env.hookFor("STUIStatusBarDisplayItem", "setDynamicallyHidden:");
+    if (fn) fn(this, apply, !!hidden);
+    else apply(!!hidden);
+  }
   valueForKey_(key) {
     if (key === "_view") return this.viewValue;
     throw new Error("no key " + key);
@@ -203,7 +209,7 @@ class FakeEnv {
       STUIStatusBar: ["layoutSubviews", "didMoveToWindow", "setMode:"],
       STUIStatusBarForegroundView: ["layoutSubviews", "didMoveToWindow"],
       STUIStatusBarStringView: ["setText:", "setAttributedText:", "applyStyleAttributes:"],
-      STUIStatusBarDisplayItem: ["_updateComputedTransform"],
+      STUIStatusBarDisplayItem: ["_updateComputedTransform", "setDynamicallyHidden:"],
     };
   }
   view(className, options) { return new FakeView(this, className, options); }
@@ -677,12 +683,16 @@ test("display items: the tick puts the transform back after SpringBoard overwrit
   scene.clock.animations = ["transform"];
   env.advance(1000);
   assert.deepEqual(rounded(scene.clock.transformValue), [0.7, 0, 0, 0.7, 0, 0], "an animation in flight owns the view");
+  // a fade (opacity) does not own the transform: the size comes back while it runs
+  scene.clock.animations = ["opacity"];
+  env.advance(300);
+  assert.deepEqual(rounded(scene.clock.transformValue), rounded(concat([0.7, 0, 0, 0.7, 0, 0], [1.05, 0, 0, 1.05, -10, 0])), "a fade animation does not delay the restore");
   scene.clock.animations = [];
-  env.advance(1000);
-  assert.deepEqual(rounded(scene.clock.transformValue), rounded(concat([0.7, 0, 0, 0.7, 0, 0], [1.05, 0, 0, 1.05, -10, 0])), "after the animation the tick restores the size and offsets");
+  env.advance(300);
+  assert.deepEqual(rounded(scene.clock.transformValue), rounded(concat([0.7, 0, 0, 0.7, 0, 0], [1.05, 0, 0, 1.05, -10, 0])), "after the animation the size and offsets stay");
 });
 
-test("overlay status bars (Control Center, Cover Sheet) are left alone", () => {
+test("overlay status bars (Control Center, Cover Sheet) get the size but keep their own positions", () => {
   const env = new FakeEnv().run();
   const win = env.view("SBCoverSheetWindow");
   const bar = win.add(env.view("STUIStatusBar"));
@@ -697,10 +707,12 @@ test("overlay status bars (Control Center, Cover Sheet) are left alone", () => {
   for (const item of items) item._updateComputedTransform();
   env.advance(12000);
   applyPreset(env);
-  assertIdentity(clock, "the Cover Sheet clock is not transformed");
-  assertIdentity(battery, "the Cover Sheet battery is not transformed");
+  applyOffsets(env);
+  assertTransform(clock, 1.05, 0, 0, "the Cover Sheet clock gets the clock size, not the offset");
+  assertTransform(battery, 1.1, 0, 0, "the Cover Sheet battery gets the battery size, not the offset");
   for (const item of items) assertViewTransform(item, 1, 0, 0);
-  assert.match(env.logs.join("\n"), /skip SBCoverSheetWindow/);
+  assert.match(env.logs.join("\n"), /overlay clock/);
+  assert.match(env.logs.join("\n"), /overlay: STUIStatusBarTimeItem\/time\.time \| SBCoverSheetWindow/);
 });
 
 test("Focus, Do Not Disturb, sleep and silent indicators follow the clock", () => {
@@ -971,7 +983,7 @@ test("the clock grows to the left, the icons next to it to the right, so the gap
   assertTransform(moon, 1.5, -6.75, 2);
 });
 
-test("Control Center bars are skipped: CCUI ancestors and a CCUI root view controller", () => {
+test("Control Center bars: same sizes, no offsets (CCUI ancestors and a CCUI root view controller)", () => {
   const env = new FakeEnv().run();
   // Control Center's expanded status bar lives in CCUIStatusBar inside CCUIHeaderPocketView
   const ccWin = env.view("UIWindow");
@@ -1008,14 +1020,20 @@ test("Control Center bars are skipped: CCUI ancestors and a CCUI root view contr
   env.advance(12000);
   applyPreset(env);
   applyOffsets(env);
-  for (const v of [clock, network, wifi, battery, ccBattery, deepClock]) assertIdentity(v, "Control Center keeps its own layout");
-  assert.match(env.logs.join("\n"), /skip CCUIStatusBar/);
-  assert.match(env.logs.join("\n"), /skip CCUIMainViewController/);
-  assert.match(env.logs.join("\n"), /skip CCUIMainViewControllerView/);
+  // the sizes are applied, the offsets are not: Control Center keeps its own layout
+  assertTransform(clock, 1.05, 0, 0);
+  assertTransform(network, 1.05, 0, 0);
+  assertTransform(wifi, 1.05, 0, 0);
+  assertTransform(battery, 1.1, 0, 0);
+  assertTransform(ccBattery, 1.1, 0, 0);
+  assertTransform(deepClock, 1.05, 0, 0);
+  assert.match(env.logs.join("\n"), /overlay: STUIStatusBarTimeItem\/time\.time \| CCUIStatusBar/);
+  assert.match(env.logs.join("\n"), /overlay: STUIStatusBarBatteryItem\/plain\.plain \| CCUIMainViewController/);
+  assert.match(env.logs.join("\n"), /overlay: STUIStatusBarTimeItem\/deep\.deep \| CCUIMainViewControllerView/);
   assert.ok(!/display error:/.test(env.logs.join("\n")));
 });
 
-test("a bar that moves into a Control Center container later is skipped on the next tick", () => {
+test("a bar that moves into a Control Center container later switches to size only, and back", () => {
   const env = new FakeEnv().run();
   const win = env.view("UIWindow");
   const bar = win.add(env.view("STUIStatusBar"));
@@ -1026,14 +1044,21 @@ test("a bar that moves into a Control Center container later is skipped on the n
   item._updateComputedTransform();
   env.advance(12000);
   env.setPref("batterySize", 120);
-  assertTransform(battery, 1.2, 0, 0);
+  env.setPref("batteryX", 15);
+  assertTransform(battery, 1.2, 15, 0);
   // the bar is moved into Control Center's header pocket view
   const pocket = env.view("CCUIHeaderPocketView");
   env.roots.push(pocket);
   pocket.add(win);
   env.advance(13000);
-  assertIdentity(battery, "the Control Center copy is put back");
-  assert.match(env.logs.join("\n"), /skip: STUIStatusBarBatteryItem\/staticIcon\.staticIcon \| CCUIHeaderPocketView/);
+  assertTransform(battery, 1.2, 0, 0, "in Control Center the battery keeps its size but not the offset");
+  assert.match(env.logs.join("\n"), /overlay: STUIStatusBarBatteryItem\/staticIcon\.staticIcon \| CCUIHeaderPocketView/);
+  // ...and comes back to the main window
+  pocket.detach(win);
+  env.roots = [win];
+  env.advance(13000);
+  assertTransform(battery, 1.2, 15, 0, "back on the main screen the offset is applied again");
+  assert.match(env.logs.join("\n"), /plain: STUIStatusBarBatteryItem\/staticIcon\.staticIcon/);
 });
 
 test("site preset keeps the original positions: sizes only, no X offsets", () => {
@@ -1052,7 +1077,7 @@ test("site preset keeps the original positions: sizes only, no X offsets", () =>
   assert.ok(!/отступ X \| [−+-]?\d*[1-9]/.test(readme), "README preset table has no X offsets");
 });
 
-test("Control Center expanded bar: STUIStatusBar mode 1 and expanded regions are skipped", () => {
+test("Control Center expanded bar: STUIStatusBar mode 1 and expanded regions get the size only", () => {
   const env = new FakeEnv().run();
   const win = env.view("UIWindow");
   // Control Center's expanded status bar: an STUIStatusBar in mode 1, even in a plain UIWindow with no CCUI views
@@ -1076,13 +1101,19 @@ test("Control Center expanded bar: STUIStatusBar mode 1 and expanded regions are
   env.advance(12000);
   applyPreset(env);
   applyOffsets(env);
-  for (const v of [clock, battery, network, wifi]) assertIdentity(v, "Control Center's expanded bar keeps its own layout");
-  assert.match(env.logs.join("\n"), /skip expanded bar/);
-  assert.match(env.logs.join("\n"), /skip expanded region/);
+  // sizes only, no offsets: the expanded bar (dual SIM, 5G + Wi-Fi, rotation lock, 50%, battery) stays intact
+  assertTransform(clock, 1.05, 0, 0);
+  assertTransform(battery, 1.1, 0, 0);
+  assertTransform(network, 1.05, 0, 0);
+  assertTransform(wifi, 1.05, 0, 0);
+  assert.match(env.logs.join("\n"), /overlay: STUIStatusBarTimeItem\/time\.time \| expanded bar/);
+  assert.match(env.logs.join("\n"), /overlay: STUIStatusBarCellularItem\/type\.type \| expanded region/);
+  assert.match(env.logs.join("\n"), /overlay clock/);
+  assert.match(env.logs.join("\n"), /overlay battery/);
   assert.ok(!/display error:/.test(env.logs.join("\n")));
 });
 
-test("a bar that goes into Control Center and comes back is skipped and then transformed again", () => {
+test("a bar that goes into Control Center and comes back switches to size only and back", () => {
   const env = new FakeEnv().run();
   const win = env.view("UIWindow");
   const bar = win.add(env.view("STUIStatusBar"));
@@ -1101,15 +1132,15 @@ test("a bar that goes into Control Center and comes back is skipped and then tra
   env.roots.push(ccWin);
   ccWin.add(win);
   env.advance(1500);
-  assertIdentity(battery, "the Control Center copy is put back");
-  assert.match(env.logs.join("\n"), /skip: STUIStatusBarBatteryItem\/staticIcon\.staticIcon \| SBControlCenterWindow/);
+  assertTransform(battery, 1.2, 0, 0, "in Control Center the battery keeps its size but not the offset");
+  assert.match(env.logs.join("\n"), /overlay: STUIStatusBarBatteryItem\/staticIcon\.staticIcon \| SBControlCenterWindow/);
 
   // ...and comes back to the main window
   ccWin.detach(win);
   env.roots = [win];
   env.advance(1500);
-  assertTransform(battery, 1.2, 15, 0, "the bar on the main screen is transformed again");
-  assert.match(env.logs.join("\n"), /unskip: STUIStatusBarBatteryItem\/staticIcon\.staticIcon/);
+  assertTransform(battery, 1.2, 15, 0, "the bar on the main screen gets its offsets back");
+  assert.match(env.logs.join("\n"), /plain: STUIStatusBarBatteryItem\/staticIcon\.staticIcon/);
 });
 
 test("a stock transform written directly is restored within a quarter of a second", () => {
@@ -1121,6 +1152,20 @@ test("a stock transform written directly is restored within a quarter of a secon
   scene.clock.transformValue = IDENTITY.slice();
   env.advance(300);
   assertTransform(scene.clock, 1.05, 0, 0, "the restore tick puts the size back right away");
+});
+
+test("unhiding a display item puts the size back at once (no stock flash)", () => {
+  const env = new FakeEnv().run();
+  const scene = displayScene(env);
+  env.advance(12000);
+  applyPreset(env);
+  applyOffsets(env);
+  scene.items.clock.hidden = true;
+  scene.items.clock._updateComputedTransform();
+  assertIdentity(scene.clock, "a hidden item follows SpringBoard's hiding transform");
+  scene.items.clock.setDynamicallyHidden_(false);
+  assertTransform(scene.clock, 1.05, -10, 0, "the size and offsets are back as soon as the item is visible again");
+  assert.ok(!/display error:/.test(env.logs.join("\n")));
 });
 
 test("docs/ source build is in sync and matches the tweak source", () => {
