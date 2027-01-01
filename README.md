@@ -1,0 +1,101 @@
+# RENATKO
+
+Твики для [jinsb](https://github.com/34306/jinsb) — инжектора для iOS 27.0–27.2.x от 34306.
+
+Репозиторий одновременно — **сайт** (GitHub Pages из `docs/`) и **источник для jinsb**: в `docs/` лежат `repo.json`, пакеты и иконки, поэтому один и тот же адрес открывается в браузере и добавляется в jinsb как источник.
+
+- Сайт: `https://<username>.github.io/RENATKO/`
+- Источник для jinsb: тот же адрес
+- Первый твик: **StatusBarSizer 1.0** — размер и отступы часов, батареи, Wi-Fi и сотовой связи в статус-баре
+
+## Что внутри
+
+| Путь | Что это |
+|---|---|
+| `source/` | исходники твиков: `source.json`, `tweaks/<Name>/package.json`, `tweak.js`, `icon.png` |
+| `tools/build.mjs` | собирает `source/` в `docs/` (`repo.json`, `packages/`, `icons/`) — Node, без зависимостей; формат совпадает с `tools/make_source.py` из jinsb |
+| `tools/icons.mjs` | рисует иконки PNG без зависимостей |
+| `tests/` | тесты твика на фейковом SpringBoard + проверка, что `docs/` собран из актуальных исходников |
+| `docs/` | сайт и собранный источник для GitHub Pages (`index.html`, `styles.css`, `app.js`, `repo.json`, `packages/`, `icons/`) |
+| `.github/workflows/ci.yml` | CI: `node tools/build.mjs --check` и `node --test tests/` |
+
+## Установка
+
+1. Установи **jinsb** на iOS 27.0–27.2.x: собери IPA из [34306/jinsb](https://github.com/34306/jinsb) (arm64e, не LiveContainer).
+2. В jinsb открой **Sources** → **+** → вставь адрес источника: `https://<username>.github.io/RENATKO/`.
+3. Найди **StatusBarSizer** → **Install** → **Inject**.
+4. **Tweaks → StatusBarSizer** — 12 ползунков.
+
+## StatusBarSizer
+
+Отдельный твик для статус-бара. Для каждого элемента — часов, батареи, Wi-Fi и сотовой связи — свои размер и отступы:
+
+| Настройка | Ключ | Диапазон | По умолчанию |
+|---|---|---|---|
+| Размер | `clockSize`, `batterySize`, `wifiSize`, `cellularSize` | 50–200 % | 100 % |
+| Отступ X | `clockX`, `batteryX`, `wifiX`, `cellularX` | −40…+40 pt | 0 |
+| Отступ Y | `clockY`, `batteryY`, `wifiY`, `cellularY` | −20…+20 pt | 0 |
+
+100 % — оригинальный размер. Отрицательный X двигает элемент влево, положительный — вправо; отрицательный Y — вверх, положительный — вниз. Изменения применяются сразу, без респринга.
+
+### Как устроен твик
+
+- Написан на JavaScript под API jinsb: `views`, `hook`, `pref`, `onPrefs`, `onSwitch`, `after`, `every`, `log`.
+- **Поиск элементов.** Обходит дерево `STUIStatusBar` → `STUIStatusBarForegroundView` и классифицирует вьюхи по имени класса (`…Battery…`, `…Wifi…`, `…Cellular…`, `…Signal…`). Часы определяются по тексту: `19:43`, `5:48 PM`, `17.48`, `7.40.55 PM`, двухстрочные `19:43\nMon 28/12/2026`. Если элемент лежит вне дерева статус-бара — ищется по известным классам (`STUIStatusBarBatteryView`, `STUIStatusBarWifiView`, `STUIStatusBarCellularSignalView` и т. п.). На iPhone Duo, где элементы кластера могут быть `STUIStatusBarImageView`, тип берётся из `accessibilityIdentifier` / `accessibilityLabel`.
+- **Только внешний элемент.** Процент батареи внутри `STUIStatusBarBatteryView` и полоски сигнала внутри `STUIStatusBarWifiView` не масштабируются дважды: выбирается самый внешний подходящий предок.
+- **Трансформация, а не frame.** Auto Layout статус-бара не трогается: каждой вьюхе выставляется `CGAffineTransform` (масштаб вокруг центра + сдвиг в точках) через `setTransform:`. Поэтому элементы можно двигать и увеличивать, не ломая раскладку системы.
+- **Обновления.** Хуки на `layoutSubviews` у `STUIStatusBar` / `STUIStatusBarForegroundView` и на `setText:` / `setAttributedText:` / `applyStyleAttributes:` у `STUIStatusBarStringView` запускают отложенный повторный поиск. Раз в секунду тик проверяет, что элементы всё ещё в окне и трансформация на месте; раз в 12 секунд — страховочный поиск (например, после пересборки статус-бара).
+- **Выключение и нейтральные значения.** `onSwitch(false)` возвращает `CGAffineTransformIdentity`. Если все значения нейтральные (100 %, 0, 0), твик вообще не трогает `transform` вьюх, чтобы не мешать системным анимациям статус-бара.
+- **Лог.** В логе jinsb видно, что нашлось: `[JS com.renatko.statusbarsizer] targets: clock 1, battery 1, wifi 1, cellular 1`.
+
+### Проверка и ограничения
+
+- Логика твика проверяется в `tests/tweak.test.mjs` на фейковом SpringBoard: классический бар, кластер Duo с `STUIStatusBarImageView` и подсказками, часы разных форматов, пересборка статус-бара, выключение/включение, сброс к нейтральным значениям, зажим значений.
+- На живом iPhone твик не запускался: в среде, где он собирался, нет Xcode и устройства. Если на конкретной сборке iOS 27 элементы не находятся (`targets: clock 0, …` в логе) — добавь реальные имена классов в `FALLBACK` в `tweak.js` или подсказки в `accessibilityIdentifier`.
+- Масштаб визуальный: соседние элементы не раздвигаются. Для этого и нужны отступы X/Y.
+
+## Идеи для следующих твиков
+
+Те же 12 идей с карточками и сложностью — на сайте в разделе «Идеи».
+
+1. **CleanBar** *(easy, status bar)* — скрывать выбранные элементы статус-бара: Wi-Fi, сотовую связь, батарею, будильник, геолокацию. Компаньон к StatusBarSizer: переиспользуй поиск вьюх и ставь `setHidden:` / `setAlpha:`; настройки — `switch` на каждый элемент.
+2. **ClockLab** *(easy, status bar)* — свои часы: секунды, дата, формат, шрифт, вес, цвет. Хуки `STUIStatusBarStringView` `setText:` / `setAttributedText:` / `applyStyleAttributes:`, как в `tweak_sources/2nd/stay.js` из jinsb; собирай `NSAttributedString` через `cls("NSAttributedString")`.
+3. **BatteryLab** *(easy, status bar)* — процент внутри или сбоку от иконки, цвет по уровню заряда, своя молния, порог предупреждения. Хук `STUIStatusBarBatteryView` `setBatteryState:` (или тик раз в секунду) + своя `UILabel` рядом, как NetHUD добавляет свои вьюхи в SpringBoard.
+4. **StatusBarActions** *(medium, status bar)* — тап, двойной тап и долгое нажатие по элементам: блокировка, скриншот, буфер, запуск приложения. Включи `setUserInteractionEnabled_(true)` на найденных вьюхах и хукай `touchesEnded:withEvent:` / `hitTest:withEvent:`; действие — через `cls("UIApplication").sharedApplication().openURL_` или системные контроллеры SpringBoard.
+5. **KeyHaptics** *(medium, keyboard)* — вибрация и анимация нажатия клавиш. Клавиатура живёт в процессе приложения, поэтому твик ставится через `"app"` в `package.json` и вкладку Apps в jinsb; хукай клавиатурные вьюхи (`UIKBKeyView` / `UIKeyboardImpl`) и дёргай вибрацию.
+6. **VolumeHUD** *(medium, system)* — компактный HUD громкости и яркости вместо системного. Найди вьюхи системного HUD в окнах SpringBoard (`views("…VolumeHUD…")`), скрой их и покажи своё окно поверх (уровень как у NetHUD — `100000000`) с тонкой полоской и анимацией.
+7. **DockStyle** *(easy, home screen)* — прозрачность, радиус, размытие и размер дока, число иконок. В jinsb уже есть работа с `SBFloatingDockView` / `SBFloatingDockPlatterView` (ClearDock, Dock5) — начни с `layer().setCornerRadius_` и `setAlpha:`.
+8. **ChargeFX** *(easy, system)* — реакция на подключение зарядки: анимация, звук, вибрация, уведомление о 100 %. Лови изменение состояния батареи (хук `STUIStatusBarBatteryView` `setBatteryState:` или тик) и показывай свою вьюху в окне поверх, как NetHUD.
+9. **Screenshot+** *(easy, system)* — скриншоты без превью, сразу в буфер, своё имя файла и папка. Хукай менеджер скриншотов SpringBoard и `cls("UIPasteboard").generalPasteboard().setImage_`.
+10. **AppLite** *(medium, apps)* — серия лайт-твиков через `"app": "<bundle id>"`: Spotify без баннеров, Instagram без Reels, Telegram без историй. В jinsb есть готовые примеры (`source/tweaks/YouTubeLite`, `TikTokLite`, `FacebookPlusLite`): `filter(...)` для рекламы, `always(...)` для методов-заглушек, `hook(...)` для логики.
+11. **IconTuner** *(medium, home screen)* — размер иконок и подписей, колонки, ряды, расстояние. Быстрый старт — трансформации `SBIconView` как в StatusBarSizer; сетка — через `SBIconListGridLayout` / `SBIconListView` (в jinsb есть большой пример — Atria).
+12. **LiveIsland** *(hard, dynamic island)* — свои данные вокруг Dynamic Island: скорость сети, батарея, дата, погода. Самое сложное: активити и вьюхи острова принадлежат отдельным сценам SpringBoard; смотри, как NetHUD ищет кластеры статус-бара по окнам и сценам.
+
+## Разработка
+
+```bash
+node tools/build.mjs          # source/ → docs/repo.json, docs/packages/, docs/icons/
+node tools/icons.mjs          # перерисовать иконки
+node --test tests/            # тесты твика + проверка сборки
+node tools/build.mjs --check  # убедиться, что docs/ не отстал от source/
+```
+
+Нужен только Node.js 20+ (проверено на Node 26), без `npm install`.
+
+**Новый твик:** создай `source/tweaks/<Name>/package.json` и `tweak.js` (по образцу `source/tweaks/StatusBarSizer`), при желании `icon.png`, затем `node tools/build.mjs`. Формат описан в `source_template/README.md` из jinsb: `package.json` (`id`, `name`, `version`, `author`, `section`, `description`, `prefs`), `tweak.js`, `icon.png`.
+
+**Публикация на GitHub Pages:**
+
+1. Запушь репозиторий на GitHub (ветка `main`).
+2. Settings → Pages → Deploy from a branch → `main` → `/docs` → Save.
+3. Через минуту сайт и источник будут доступны по адресу `https://<username>.github.io/RENATKO/`. Сайт сам подставит этот адрес в инструкции и в кнопки копирования; ссылки на GitHub определятся из адреса страницы. Если репозиторий лежит не в `docs/` или хочется свой адрес — задай `CONFIG.repo` / `CONFIG.sourceUrl` в начале `docs/app.js`.
+
+## Кредиты
+
+- [34306/jinsb](https://github.com/34306/jinsb) — приложение и формат source-репозитория.
+- [mapixdev.com](https://mapixdev.com/) — настроение, типографика и анимации сайта.
+- Твик, сайт и иконки — RENATKO.
+
+## Лицензия
+
+MIT — см. [LICENSE](LICENSE). jinsb и его части распространяются под своими лицензиями.

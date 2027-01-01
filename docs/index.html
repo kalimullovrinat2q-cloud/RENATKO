@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>RENATKO — твики для jinsb</title>
+  <meta name="description" content="RENATKO — репозиторий твиков для jinsb на iOS 27. StatusBarSizer: размер и отступы часов, батареи, Wi-Fi и сотовой связи в статус-баре.">
+  <meta name="theme-color" content="#050506">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="RENATKO — твики для jinsb">
+  <meta property="og:description" content="StatusBarSizer: размер и отступы часов, батареи, Wi-Fi и сотовой связи в статус-баре. Идеи следующих твиков и готовый источник для jinsb.">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <noscript><style>.rv{opacity:1!important;transform:none!important}.ltr{opacity:1!important;transform:none!important;animation:none!important}</style></noscript>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-battery" viewBox="0 0 24 24"><rect x="2.5" y="7.5" width="16" height="9" rx="2.6"/><rect x="5.2" y="10.1" width="7.4" height="3.8" rx="1.1" fill="currentColor" stroke="none"/><path d="M21 10.6v2.8"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M3 9.6a13 13 0 0 1 18 0"/><path d="M6 13a8.6 8.6 0 0 1 12 0"/><path d="M9.2 16.4a4.1 4.1 0 0 1 5.6 0"/><circle cx="12" cy="19.4" r="1.1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-cellular" viewBox="0 0 24 24"><rect x="3.4" y="15" width="2.8" height="5.4" rx="1.4" fill="currentColor" stroke="none"/><rect x="8.2" y="12" width="2.8" height="8.4" rx="1.4" fill="currentColor" stroke="none"/><rect x="13" y="8.6" width="2.8" height="11.8" rx="1.4" fill="currentColor" stroke="none"/><rect x="17.8" y="5" width="2.8" height="15.4" rx="1.4" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.2 16.5c1.2-1.2 1.6-2.5 1.6-5.1a4.4 4.4 0 0 1 8.8 0c0 2.6.4 3.9 1.6 5.1z"/><path d="M10 19.2a2.1 2.1 0 0 0 4 0"/><path d="M4.5 4.5l15 15"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.6l4.4 4.4L19 7.4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.6"/><path d="M5.5 15V6.8A2.3 2.3 0 0 1 7.8 4.5H15"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 4v15"/><path d="M6 13l6 6 6-6"/></symbol>
+    <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 17L17 7"/><path d="M8.5 7H17v8.5"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5V9H9"/></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .6C5.7.6.6 5.7.6 12c0 5 3.3 9.3 7.8 10.8.6.1.8-.2.8-.5v-2c-3.2.7-3.8-1.5-3.8-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.6 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.4-2.2 1.2-3-.1-.3-.5-1.5.1-3 0 0 1-.3 3.1 1.2a10.8 10.8 0 0 1 5.7 0c2.1-1.5 3.1-1.2 3.1-1.2.6 1.5.2 2.7.1 3 .7.8 1.2 1.8 1.2 3 0 4.3-2.7 5.3-5.2 5.6.4.4.8 1.1.8 2.1v3.1c0 .3.2.7.8.5A11.4 11.4 0 0 0 23.4 12C23.4 5.7 18.3.6 12 .6z"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/></symbol>
+  </svg>
+
+  <i id="svh" aria-hidden="true"></i>
+
+  <div class="sky" aria-hidden="true">
+    <div class="glow g1"></div>
+    <div class="glow g2"></div>
+    <div class="glow g3"></div>
+    <svg class="planet" viewBox="0 0 200 200">
+      <defs>
+        <linearGradient id="pl" x1=".1" y1=".05" x2=".85" y2=".95">
+          <stop stop-color="#f1f0f2"/><stop offset=".38" stop-color="#b4b1bb"/><stop offset=".75" stop-color="#45424c"/><stop offset="1" stop-color="#17161b"/>
+        </linearGradient>
+        <linearGradient id="rg" x1="0" x2="1">
+          <stop stop-color="#e6e1e4"/><stop offset=".55" stop-color="#c3c1ca"/><stop offset="1" stop-color="#c3c1ca" stop-opacity=".15"/>
+        </linearGradient>
+        <radialGradient id="gl">
+          <stop offset=".3" stop-color="#afabb8" stop-opacity=".34"/><stop offset="1" stop-color="#afabb8" stop-opacity="0"/>
+        </radialGradient>
+        <clipPath id="pc"><circle cx="100" cy="100" r="46"/></clipPath>
+      </defs>
+      <circle cx="100" cy="100" r="100" fill="url(#gl)"/>
+      <g transform="rotate(-20 100 100)" fill="none">
+        <g class="pr" stroke="url(#rg)">
+          <path d="M6 103a94 26 0 0 1 188 0" stroke-width="1.6" opacity=".4"/>
+          <path d="M17 103a83 22.5 0 0 1 166 0" stroke-width="8" opacity=".55"/>
+          <path d="M31 103a69 18.5 0 0 1 138 0" stroke-width="3" opacity=".35"/>
+        </g>
+        <circle cx="100" cy="100" r="46" fill="url(#pl)"/>
+        <g clip-path="url(#pc)" stroke="#ffffff" stroke-opacity=".13">
+          <path d="M50 82q50 16 100 0" stroke-width="7"/>
+          <path d="M50 66q50 14 100 0" stroke-width="3"/>
+          <path d="M50 92q50 17 100 0" stroke-width="2"/>
+          <path d="M50 122q50 18 100 0" stroke="#121015" stroke-opacity=".35" stroke-width="10"/>
+          <path class="pr" d="M17 96a83 22.5 0 0 0 166 0" stroke="#121015" stroke-opacity=".5" stroke-width="9"/>
+        </g>
+        <g class="pr" stroke="url(#rg)">
+          <path d="M6 103a94 26 0 0 0 188 0" stroke-width="1.6" opacity=".6"/>
+          <path d="M17 103a83 22.5 0 0 0 166 0" stroke-width="8.5"/>
+          <path d="M31 103a69 18.5 0 0 0 138 0" stroke-width="3" opacity=".55"/>
+        </g>
+      </g>
+    </svg>
+    <canvas id="stars"></canvas>
+    <div class="fog"><i></i><i></i></div>
+    <div class="shade"></div>
+  </div>
+
+  <header class="top" id="bar">
+    <a class="logo" href="#top" aria-label="RENATKO">
+      <svg class="logo-star"><use href="#i-spark"/></svg><span>renatko</span>
+    </a>
+    <nav id="dock" aria-label="Секции">
+      <a href="#about" data-i18n="nAbout">о репо</a>
+      <a href="#tweak" data-i18n="nTweak">твик</a>
+      <a href="#ideas" data-i18n="nIdeas">идеи</a>
+      <a href="#install" data-i18n="nInstall">установка</a>
+      <a href="#links" data-i18n="nLinks">ссылки</a>
+    </nav>
+    <button class="ring" id="lang" type="button" aria-label="Switch language">EN</button>
+    <a class="pill top-gh" data-repo-link="root" target="_blank" rel="noopener">
+      <svg><use href="#i-github"/></svg><span data-i18n="nGithub">GitHub</span>
+    </a>
+    <button class="ring" id="menu" type="button" aria-label="Меню" aria-controls="dock" aria-expanded="false">
+      <svg viewBox="0 0 24 24"><path d="M4 9h16"/><path d="M4 15h16"/></svg>
+    </button>
+  </header>
+
+  <main>
+    <section class="hero" id="top">
+      <div class="hero-inner">
+        <p class="hero-badge rv in"><svg><use href="#i-spark"/></svg><span data-i18n="heroBadge">jinsb source · iOS 27</span></p>
+        <h1 class="name t3d" id="hero-name" data-text="RENATKO" aria-label="RENATKO">RENATKO</h1>
+        <p class="lede"><span id="typed" aria-hidden="true"></span><span class="caret" aria-hidden="true"></span><span class="sr-only" id="lede-sr" data-i18n="heroLede">твики для jinsb — iOS 27</span></p>
+        <div class="meta">
+          <span class="meta-item"><i class="dot"></i><span data-i18n="metaStatus">source online</span></span>
+          <span class="meta-item"><span class="hours"><b id="clock">--:--</b> <span data-i18n="metaClock">моё время</span></span></span>
+          <span class="meta-item meta-count" data-i18n="metaCount">1 твик · 12 идей</span>
+        </div>
+        <a class="go ring" href="#about" aria-label="К содержанию"><svg><use href="#i-arrow-down"/></svg></a>
+      </div>
+    </section>
+
+    <div class="ticker" aria-hidden="true"><div class="ticker-track" id="ticker-track"></div></div>
+
+    <section class="section" id="about">
+      <div class="wrap">
+        <div class="sec-head rv">
+          <p class="kicker" data-i18n="aboutKicker">01 — about</p>
+          <h2 class="sec-title" data-i18n="aboutTitle">кто такой RENATKO?</h2>
+        </div>
+        <div class="about-grid">
+          <div class="rv">
+            <div class="about-text">
+              <p data-i18n="aboutP1">RENATKO — репозиторий твиков для jinsb, инжектора для iOS 27 от 34306. Твики здесь — это JavaScript-скрипты, которые живут в SpringBoard: находят его вьюхи, вешают хуки и меняют то, что видно на экране.</p>
+              <p data-i18n="aboutP2">Один и тот же репозиторий — это сайт и источник для jinsb. GitHub Pages отдаёт папку docs/: там лежит сайт, repo.json, пакеты и иконки. Добавь адрес источника в jinsb — и твики появятся в приложении.</p>
+              <p data-i18n="aboutP3">Первый твик — StatusBarSizer: размер и отступы часов, батареи, Wi-Fi и сотовой связи в статус-баре. Дальше — идеи от скрытия элементов бара до лайт-версий приложений.</p>
+            </div>
+            <dl class="facts">
+              <div><dt data-i18n="factPlatform">Платформа</dt><dd>iOS 27.0–27.2.x · jinsb</dd></div>
+              <div><dt data-i18n="factFormat">Формат</dt><dd data-i18n="factFormatV">jinsb source · JS</dd></div>
+              <div><dt data-i18n="factInside">В репозитории</dt><dd data-i18n="factInsideV">StatusBarSizer 1.0 + 12 идей</dd></div>
+              <div><dt data-i18n="factLicense">Лицензия</dt><dd>MIT</dd></div>
+            </dl>
+          </div>
+          <div class="side-cards rv">
+            <div class="card id-card spot">
+              <div class="id-top">
+                <img class="id-icon" src="icon.png" width="58" height="58" alt="RENATKO icon">
+                <div class="id-who">
+                  <b class="id-name">RENATKO</b>
+                  <span class="id-user">@renatko</span>
+                </div>
+                <span class="status-pill"><i class="dot"></i><span data-i18n="idStatus">source online</span></span>
+              </div>
+              <p class="id-mini" data-i18n="idMini">jinsb source · repo.json + пакеты</p>
+              <div class="url-box">
+                <code data-source-url>https://USERNAME.github.io/RENATKO/</code>
+                <button class="copy-btn" type="button" data-copy-source aria-label="Скопировать адрес источника">
+                  <svg><use href="#i-copy"/></svg>
+                </button>
+              </div>
+              <div class="chips">
+                <span class="chip">jinsb</span><span class="chip">iOS 27</span><span class="chip">StatusBarSizer 1.0</span><span class="chip">MIT</span>
+              </div>
+            </div>
+            <div class="card mini-card spot">
+              <p class="kicker" data-i18n="miniKicker">based on</p>
+              <div class="mini-row">
+                <div>
+                  <h3 class="mini-title">jinsb</h3>
+                  <p class="mini-text" data-i18n="miniText">Инжектор твиков для iOS 27.0–27.2.x от 34306. RENATKO собирается под его формат source: package.json, tweak.js, prefs.</p>
+                </div>
+                <a class="icon-link" href="https://github.com/34306/jinsb" target="_blank" rel="noopener" aria-label="34306/jinsb на GitHub"><svg><use href="#i-arrow-up-right"/></svg></a>
+              </div>
+              <p class="mini-link"><a href="https://github.com/34306/jinsb" target="_blank" rel="noopener">github.com/34306/jinsb</a></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="tweak">
+      <div class="wrap">
+        <div class="sec-head rv">
+          <p class="kicker" data-i18n="tweakKicker">02 — tweak</p>
+          <h2 class="sec-title">StatusBarSizer</h2>
+          <p class="sec-sub" data-i18n="tweakSub">Статус-бар на твоих условиях: каждый элемент — своего размера и на своём месте. Часы, батарея, Wi-Fi, сотовая связь.</p>
+        </div>
+        <div class="tweak-grid">
+          <div class="card preview-card rv">
+            <div class="preview-top">
+              <div class="seg" role="tablist" aria-label="Режим превью">
+                <button class="seg-btn is-active" type="button" data-mode="classic" role="tab" aria-selected="true" data-i18n="segClassic">Classic bar</button>
+                <button class="seg-btn" type="button" data-mode="duo" role="tab" aria-selected="false" data-i18n="segDuo">Duo cluster</button>
+              </div>
+              <label class="ghost-toggle"><input type="checkbox" id="ghost"><span data-i18n="ghostLabel">Контуры</span></label>
+            </div>
+
+            <div class="stage" id="stage" data-mode="classic" aria-label="Превью статус-бара">
+              <div class="view view-classic">
+                <div class="phone">
+                  <div class="island"></div>
+                  <div class="sb-classic">
+                    <div class="sb-slot" data-el="clock"><i class="sb-ghost"></i><div class="sb-item"><span class="sb-clock">19:43</span></div></div>
+                    <div class="sb-right">
+                      <div class="sb-slot" data-el="cellular"><i class="sb-ghost"></i><div class="sb-item"><svg class="sb-cell" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg></div></div>
+                      <div class="sb-slot" data-el="wifi"><i class="sb-ghost"></i><div class="sb-item"><svg class="sb-wifi" viewBox="0 0 20 15"><path d="M2 5.6a11.5 11.5 0 0 1 16 0" /><path d="M5 8.7a7.4 7.4 0 0 1 10 0"/><path d="M8 11.8a3.4 3.4 0 0 1 4 0"/><circle cx="10" cy="13.4" r="1.1"/></svg></div></div>
+                      <div class="sb-slot" data-el="battery"><i class="sb-ghost"></i><div class="sb-item"><b class="sb-pct">87</b><span class="sb-battery"><span class="sb-battery-fill"></span></span><i class="sb-nub"></i></div></div>
+                    </div>
+                  </div>
+                  <div class="phone-home" aria-hidden="true">
+                    <div class="app-grid">
+                      <span class="app-sq a1"></span><span class="app-sq a2"></span><span class="app-sq a3"></span><span class="app-sq a4"></span>
+                      <span class="app-sq a5"></span><span class="app-sq a6"></span><span class="app-sq a7"></span><span class="app-sq a8"></span>
+                    </div>
+                    <div class="dock"><span></span><span></span><span></span><span></span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="view view-duo">
+                <div class="duo">
+                  <div class="duo-bell"><svg viewBox="0 0 24 24"><use href="#i-bell"/></svg></div>
+                  <div class="sb-slot duo-slot" data-el="clock"><i class="sb-ghost"></i><div class="sb-item"><div class="duo-clock">19:43</div><div class="duo-date">Mon 28/12/2026</div></div></div>
+                  <div class="duo-battery-wrap">
+                    <div class="sb-slot duo-slot duo-ring-slot" data-el="battery"><i class="sb-ghost"></i><div class="sb-item">
+                      <svg class="duo-ring" viewBox="0 0 112 112">
+                        <circle class="ring-bg" cx="56" cy="56" r="47"/>
+                        <circle class="ring-fg" cx="56" cy="56" r="47"/>
+                      </svg>
+                      <span class="duo-percent">35⚡</span>
+                    </div></div>
+                    <div class="sb-slot duo-slot duo-wifi-slot" data-el="wifi"><i class="sb-ghost"></i><div class="sb-item"><svg class="duo-wifi" viewBox="0 0 24 24"><path d="M2.5 9.2a14 14 0 0 1 19 0"/><path d="M6 12.9a9 9 0 0 1 12 0"/><path d="M9.4 16.5a4.2 4.2 0 0 1 5.2 0"/><circle cx="12" cy="19.6" r="1.2"/></svg></div></div>
+                  </div>
+                  <div class="sb-slot duo-slot" data-el="cellular"><i class="sb-ghost"></i><div class="sb-item"><svg class="duo-cell" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg></div></div>
+                  <div class="duo-dots"><i class="on"></i><i></i><i></i><i></i></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="controls">
+              <div class="el-tabs" role="tablist" aria-label="Элемент">
+                <button class="el-tab is-active" type="button" data-el="clock" role="tab" aria-selected="true"><svg><use href="#i-clock"/></svg><span data-i18n="tabClock">Часы</span></button>
+                <button class="el-tab" type="button" data-el="battery" role="tab" aria-selected="false"><svg><use href="#i-battery"/></svg><span data-i18n="tabBattery">Батарея</span></button>
+                <button class="el-tab" type="button" data-el="wifi" role="tab" aria-selected="false"><svg><use href="#i-wifi"/></svg><span data-i18n="tabWifi">Wi-Fi</span></button>
+                <button class="el-tab" type="button" data-el="cellular" role="tab" aria-selected="false"><svg><use href="#i-cellular"/></svg><span data-i18n="tabCellular">Сотовая</span></button>
+              </div>
+              <div class="sliders">
+                <div class="slider-row">
+                  <label for="ctl-size" data-i18n="labelSize">Размер</label>
+                  <input type="range" id="ctl-size" min="50" max="200" step="5" value="100">
+                  <output id="out-size">100%</output>
+                </div>
+                <div class="slider-row">
+                  <label for="ctl-x" data-i18n="labelX">Отступ X</label>
+                  <input type="range" id="ctl-x" min="-40" max="40" step="1" value="0">
+                  <output id="out-x">0 pt</output>
+                </div>
+                <div class="slider-row">
+                  <label for="ctl-y" data-i18n="labelY">Отступ Y</label>
+                  <input type="range" id="ctl-y" min="-20" max="20" step="1" value="0">
+                  <output id="out-y">0 pt</output>
+                </div>
+              </div>
+              <div class="controls-foot">
+                <button class="ghost-btn" type="button" id="reset"><svg><use href="#i-reset"/></svg><span data-i18n="btnReset">Сбросить</span></button>
+                <code class="readout" id="readout"></code>
+                <button class="copy-btn small" type="button" id="copy-readout" aria-label="Скопировать настройки"><svg><use href="#i-copy"/></svg></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card tweak-info rv spot">
+            <div class="info-pills"><span class="chip accent">v1.0</span><span class="chip">jinsb source</span><span class="chip">com.renatko.statusbarsizer</span></div>
+            <h3 class="info-title">StatusBarSizer</h3>
+            <p class="info-text" data-i18n="tweakDesc">Отдельный твик для статус-бара: меняет размер и отступы четырёх элементов. Всё настраивается ползунками в jinsb и применяется сразу.</p>
+            <ul class="feat-list">
+              <li class="feat"><span class="feat-ico"><svg><use href="#i-check"/></svg></span><span data-i18n="feat1">Размер каждого элемента: 50–200 % от оригинала</span></li>
+              <li class="feat"><span class="feat-ico"><svg><use href="#i-check"/></svg></span><span data-i18n="feat2">Отступы X и Y в точках: до ±40 pt по горизонтали и ±20 pt по вертикали</span></li>
+              <li class="feat"><span class="feat-ico"><svg><use href="#i-check"/></svg></span><span data-i18n="feat3">Изменения применяются на лету, без респринга</span></li>
+              <li class="feat"><span class="feat-ico"><svg><use href="#i-check"/></svg></span><span data-i18n="feat4">Классический статус-бар и вертикальный кластер iPhone Duo</span></li>
+              <li class="feat"><span class="feat-ico"><svg><use href="#i-check"/></svg></span><span data-i18n="feat5">Настройки — в Tweaks → StatusBarSizer, 12 ползунков</span></li>
+            </ul>
+            <div class="spec" aria-label="Диапазоны настроек">
+              <div class="spec-row spec-head"><span data-i18n="specEl">Элемент</span><span data-i18n="specSize">Размер</span><span>X</span><span>Y</span></div>
+              <div class="spec-row"><span data-i18n="tabClock">Часы</span><span>50–200%</span><span>±40 pt</span><span>±20 pt</span></div>
+              <div class="spec-row"><span data-i18n="tabBattery">Батарея</span><span>50–200%</span><span>±40 pt</span><span>±20 pt</span></div>
+              <div class="spec-row"><span data-i18n="tabWifi">Wi-Fi</span><span>50–200%</span><span>±40 pt</span><span>±20 pt</span></div>
+              <div class="spec-row"><span data-i18n="tabCellular">Сотовая</span><span>50–200%</span><span>±40 pt</span><span>±20 pt</span></div>
+            </div>
+            <div class="actions">
+              <a class="pill" href="#install"><span data-i18n="btnInstall">Установить</span></a>
+              <a class="ghost-btn" data-repo-link="tweak" target="_blank" rel="noopener"><span data-i18n="btnSource">Исходник</span><svg><use href="#i-arrow-up-right"/></svg></a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="ideas">
+      <div class="wrap">
+        <div class="sec-head rv">
+          <p class="kicker" data-i18n="ideasKicker">03 — ideas</p>
+          <h2 class="sec-title" data-i18n="ideasTitle">идеи для следующих твиков</h2>
+          <p class="sec-sub" data-i18n="ideasSub">Что ещё можно собрать в RENATKO — от простого к сложному. StatusBarSizer уже в репо, остальное ждёт своей очереди.</p>
+        </div>
+        <div class="ideas-grid" id="ideas-grid"></div>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <div class="wrap">
+        <div class="sec-head rv">
+          <p class="kicker" data-i18n="installKicker">04 — install</p>
+          <h2 class="sec-title" data-i18n="installTitle">установка</h2>
+          <p class="sec-sub" data-i18n="installSub">Пара минут: источник в jinsb, установка твика и настройка ползунками.</p>
+        </div>
+        <div class="steps">
+          <div class="card step rv spot">
+            <span class="step-num">01</span>
+            <h3 data-i18n="step1Title">Установи jinsb</h3>
+            <p data-i18n="step1Text">Нужен jinsb на iOS 27.0–27.2.x. Собери приложение из репозитория 34306/jinsb и установи IPA (arm64e, не LiveContainer).</p>
+            <a class="text-link" href="https://github.com/34306/jinsb" target="_blank" rel="noopener">github.com/34306/jinsb <svg><use href="#i-arrow-up-right"/></svg></a>
+          </div>
+          <div class="card step rv spot">
+            <span class="step-num">02</span>
+            <h3 data-i18n="step2Title">Добавь источник</h3>
+            <p data-i18n="step2Text">В jinsb открой вкладку Sources, нажми + и вставь адрес источника:</p>
+            <div class="url-box">
+              <code data-source-url>https://USERNAME.github.io/RENATKO/</code>
+              <button class="copy-btn" type="button" data-copy-source aria-label="Скопировать адрес источника"><svg><use href="#i-copy"/></svg></button>
+            </div>
+            <p class="hint" data-i18n="step2Hint">Адрес — это этот же сайт: GitHub Pages отдаёт repo.json из docs/.</p>
+            <p class="hint local-hint" id="local-hint" hidden data-i18n="localHint">Сайт открыт локально. После публикации на GitHub Pages здесь появится адрес вида https://USERNAME.github.io/RENATKO/.</p>
+          </div>
+          <div class="card step rv spot">
+            <span class="step-num">03</span>
+            <h3 data-i18n="step3Title">Установи StatusBarSizer</h3>
+            <p data-i18n="step3Text">Найди StatusBarSizer в списке источника, нажми Install, затем Inject. Твик появится во вкладке Tweaks.</p>
+          </div>
+          <div class="card step rv spot">
+            <span class="step-num">04</span>
+            <h3 data-i18n="step4Title">Настрой под себя</h3>
+            <p data-i18n="step4Text">Tweaks → StatusBarSizer: 12 ползунков — размер и отступы X/Y для часов, батареи, Wi-Fi и сотовой связи. Изменения применяются сразу.</p>
+          </div>
+        </div>
+        <div class="card dev-card rv spot">
+          <div class="dev-copy">
+            <p class="kicker" data-i18n="devKicker">для разработчика</p>
+            <h3 data-i18n="devTitle">Сборка и публикация</h3>
+            <p data-i18n="devText">Сайт и источник живут в docs/. Включи GitHub Pages: Settings → Pages → Deploy from a branch → main → /docs. После этого адрес сайта — это и есть адрес источника для jinsb.</p>
+          </div>
+          <pre class="code"><code><span class="c"># source/ → docs/repo.json, packages/, icons/</span>
+node tools/build.mjs
+
+<span class="c"># перерисовать иконки</span>
+node tools/icons.mjs
+
+<span class="c"># проверить твик на фейковом SpringBoard</span>
+node --test tests/</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="links">
+      <div class="wrap">
+        <div class="sec-head rv">
+          <p class="kicker" data-i18n="linksKicker">05 — links</p>
+          <h2 class="sec-title" data-i18n="linksTitle">ссылки</h2>
+        </div>
+        <div class="links-grid">
+          <a class="card link-card spot rv" data-repo-link="root" target="_blank" rel="noopener">
+            <span class="link-ico"><svg><use href="#i-github"/></svg></span>
+            <span class="link-body"><b data-i18n="linkGithub">GitHub · RENATKO</b><small data-i18n="linkGithubSub">исходники, твики, сайт</small></span>
+            <svg class="link-arrow"><use href="#i-arrow-up-right"/></svg>
+          </a>
+          <a class="card link-card spot rv" href="https://github.com/34306/jinsb" target="_blank" rel="noopener">
+            <span class="link-ico"><svg><use href="#i-spark"/></svg></span>
+            <span class="link-body"><b>34306/jinsb</b><small data-i18n="linkJinsbSub">приложение, под которое всё собрано</small></span>
+            <svg class="link-arrow"><use href="#i-arrow-up-right"/></svg>
+          </a>
+          <a class="card link-card spot rv" data-repo-link="tweak" target="_blank" rel="noopener">
+            <span class="link-ico"><svg><use href="#i-clock"/></svg></span>
+            <span class="link-body"><b data-i18n="linkSource">StatusBarSizer · tweak.js</b><small data-i18n="linkSourceSub">исходник твика в репо</small></span>
+            <svg class="link-arrow"><use href="#i-arrow-up-right"/></svg>
+          </a>
+          <a class="card link-card spot rv" data-repo-link="license" target="_blank" rel="noopener">
+            <span class="link-ico"><svg><use href="#i-check"/></svg></span>
+            <span class="link-body"><b data-i18n="linkLicense">Лицензия MIT</b><small data-i18n="linkLicenseSub">делай что хочешь, оставь кредит</small></span>
+            <svg class="link-arrow"><use href="#i-arrow-up-right"/></svg>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-in">
+      <span>© 2027 RENATKO</span>
+      <span data-i18n="footerRight">твики для jinsb · iOS 27</span>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

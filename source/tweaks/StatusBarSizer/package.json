@@ -1,0 +1,23 @@
+{
+  "id": "com.renatko.statusbarsizer",
+  "name": "StatusBarSizer",
+  "version": "1.0",
+  "author": "RENATKO",
+  "section": "Status Bar",
+  "description": "Resize and move the status bar: clock, battery, Wi-Fi and cellular signal. Size and X/Y offsets for each element.",
+  "prefs": [
+    { "key": "clockSize", "title": "Clock size (%)", "kind": "slider", "default": 100, "min": 50, "max": 200, "step": 5 },
+    { "key": "clockX", "title": "Clock offset X (pt)", "kind": "slider", "default": 0, "min": -40, "max": 40, "step": 1 },
+    { "key": "clockY", "title": "Clock offset Y (pt)", "kind": "slider", "default": 0, "min": -20, "max": 20, "step": 1 },
+    { "key": "batterySize", "title": "Battery size (%)", "kind": "slider", "default": 100, "min": 50, "max": 200, "step": 5 },
+    { "key": "batteryX", "title": "Battery offset X (pt)", "kind": "slider", "default": 0, "min": -40, "max": 40, "step": 1 },
+    { "key": "batteryY", "title": "Battery offset Y (pt)", "kind": "slider", "default": 0, "min": -20, "max": 20, "step": 1 },
+    { "key": "wifiSize", "title": "Wi-Fi size (%)", "kind": "slider", "default": 100, "min": 50, "max": 200, "step": 5 },
+    { "key": "wifiX", "title": "Wi-Fi offset X (pt)", "kind": "slider", "default": 0, "min": -40, "max": 40, "step": 1 },
+    { "key": "wifiY", "title": "Wi-Fi offset Y (pt)", "kind": "slider", "default": 0, "min": -20, "max": 20, "step": 1 },
+    { "key": "cellularSize", "title": "Cellular size (%)", "kind": "slider", "default": 100, "min": 50, "max": 200, "step": 5 },
+    { "key": "cellularX", "title": "Cellular offset X (pt)", "kind": "slider", "default": 0, "min": -40, "max": 40, "step": 1 },
+    { "key": "cellularY", "title": "Cellular offset Y (pt)", "kind": "slider", "default": 0, "min": -20, "max": 20, "step": 1 },
+    { "kind": "note", "title": "100% is the original size. Offsets are in points: negative X moves left, positive X right; negative Y moves up, positive Y down. Changes apply at once, no respring." }
+  ]
+}
