@@ -13,8 +13,8 @@ const CLOCK_COLON = /^\s*[\p{L}.\p{Z}]{0,8}\p{Nd}{1,2}:\p{Nd}{2}(:\p{Nd}{2})?\s*
 const CLOCK_DOT = /^\s*[\p{L}.\p{Z}]{0,8}\p{Nd}{1,2}\.\p{Nd}{2}(?:\.\p{Nd}{2}\s*[\p{L}.\p{Z}]{0,8}|\s*)$/u;
 const FALLBACK = {
   clock: ["STUIStatusBarStringView", "STUIStatusBarTimeItemView"],
-  battery: ["STUIStatusBarBatteryView", "STUIStatusBarBatteryItemView"],
-  wifi: ["STUIStatusBarWifiView", "STUIStatusBarWifiItemView"],
+  battery: ["STUIStatusBarStaticBatteryView", "STUIStatusBarBatteryView", "STUIStatusBarBatteryItemView"],
+  wifi: ["STUIStatusBarWifiSignalIconView", "STUIStatusBarWifiSignalView", "STUIStatusBarWifiView", "STUIStatusBarWifiItemView"],
   cellular: ["STUIStatusBarCellularSignalView", "STUIStatusBarCellularItemView", "STUIStatusBarSignalView"],
 };
 
@@ -103,10 +103,10 @@ function categoryFromHint(view) {
     if (typeof label === "string") hint += " " + label;
   }
   hint = hint.toLowerCase().replace(/[\u2010-\u2015]/g, "-");
-  if (hint.indexOf("battery") >= 0) return "battery";
+  if (hint.indexOf("battery") >= 0 || hint.indexOf("батаре") >= 0 || hint.indexOf("заряд") >= 0) return "battery";
   if (hint.indexOf("wifi") >= 0 || hint.indexOf("wi-fi") >= 0) return "wifi";
-  if (hint.indexOf("cellular") >= 0 || hint.indexOf("carrier") >= 0) return "cellular";
-  if (hint.indexOf("clock") >= 0) return "clock";
+  if (hint.indexOf("cellular") >= 0 || hint.indexOf("carrier") >= 0 || hint.indexOf("сотовая") >= 0 || hint.indexOf("сотовые") >= 0) return "cellular";
+  if (hint.indexOf("clock") >= 0 || hint.indexOf("часы") >= 0 || hint.indexOf("время") >= 0) return "clock";
   return null;
 }
 

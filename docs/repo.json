@@ -10,7 +10,7 @@
    "description": "Resize and move the status bar: clock, battery, Wi-Fi and cellular signal. Size and X/Y offsets for each element.",
    "section": "Status Bar",
    "file": "packages/com.renatko.statusbarsizer-1.0.json",
-   "sha256": "b41e2eeeaa2e4caa2fbf03f8b4ac26ed60c86df8fbe3d6b0ea83a78e1846adbc",
+   "sha256": "1fa9612fb729b66d56c6dd5689788acb8875b8d2dee2ce3f8f7d9254297f2357",
    "icon": "icons/com.renatko.statusbarsizer.png"
   }
  ],

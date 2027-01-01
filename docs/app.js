@@ -44,6 +44,9 @@
       tabClock: "Часы", tabBattery: "Батарея", tabWifi: "Wi-Fi", tabCellular: "Сотовая",
       labelSize: "Размер", labelX: "Отступ X", labelY: "Отступ Y",
       btnReset: "Сбросить всё",
+      btnPreset: "Как на 18 Pro Max",
+      presetApplied: "Пресет «как на iPhone 18 Pro Max» применён",
+      presetNote: "Пресет «как на iPhone 18 Pro Max»: часы 105 % / −10 pt, батарея 110 % / +10 pt, Wi‑Fi и сотовая 105 % / +10 pt — для iPhone с экраном 402 pt (17 / 17 Pro / 18 Pro). На самом 18 Pro Max — всё 100 % и 0.",
       tweakDesc: "Отдельный твик для статус-бара: меняет размер и отступы четырёх элементов. Всё настраивается ползунками в jinsb и применяется сразу.",
       feat1: "Размер каждого элемента: 50–200 % от оригинала",
       feat2: "Отступы X и Y в точках: до ±40 pt по горизонтали и ±20 pt по вертикали",
@@ -116,6 +119,9 @@
       tabClock: "Clock", tabBattery: "Battery", tabWifi: "Wi-Fi", tabCellular: "Cellular",
       labelSize: "Size", labelX: "Offset X", labelY: "Offset Y",
       btnReset: "Reset all",
+      btnPreset: "Like 18 Pro Max",
+      presetApplied: "iPhone 18 Pro Max preset applied",
+      presetNote: "iPhone 18 Pro Max preset: clock 105% / −10 pt, battery 110% / +10 pt, Wi‑Fi and cellular 105% / +10 pt — for a 402 pt iPhone (17 / 17 Pro / 18 Pro). On the 18 Pro Max itself everything stays 100% and 0.",
       tweakDesc: "A standalone status bar tweak: resizes and moves four elements. Everything is set with sliders in jinsb and applies instantly.",
       feat1: "Per-element size: 50–200 % of the original",
       feat2: "X and Y offsets in points: up to ±40 pt horizontally and ±20 pt vertically",
@@ -476,6 +482,14 @@
     x: { min: -40, max: 40, step: 1, def: 0 },
     y: { min: -20, max: 20, step: 1, def: 0 },
   };
+  const PRESETS = {
+    promax: {
+      clock: { size: 105, x: -10, y: 0 },
+      battery: { size: 110, x: 10, y: 0 },
+      wifi: { size: 105, x: 10, y: 0 },
+      cellular: { size: 105, x: 10, y: 0 },
+    },
+  };
   const state = {};
   for (const el of ELEMENTS) state[el] = { size: 100, x: 0, y: 0 };
   let activeEl = "clock";
@@ -584,6 +598,21 @@
           applyElement(el);
         }
         syncControls();
+      });
+    }
+
+    const preset = $("#preset-promax");
+    if (preset) {
+      preset.addEventListener("click", () => {
+        for (const el of ELEMENTS) {
+          const p = PRESETS.promax[el];
+          state[el].size = p.size;
+          state[el].x = p.x;
+          state[el].y = p.y;
+          applyElement(el);
+        }
+        syncControls();
+        toast(T[lang].presetApplied);
       });
     }
 

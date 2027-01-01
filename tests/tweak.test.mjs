@@ -249,7 +249,7 @@ test("duo cluster: clock, battery ring and indicator views found by accessibilit
   const clock = cluster.add(env.view("STUIStatusBarStringView", { text: "19:43\nMon 28/12/2026" }));
   const battery = cluster.add(env.view("STUIStatusBarBatteryView"));
   const wifi = cluster.add(env.view("STUIStatusBarImageView", { identifier: "wifi.indicator", label: "Wi‑Fi" }));
-  const cellular = cluster.add(env.view("STUIStatusBarImageView", { identifier: "status.cellular", label: "Cellular" }));
+  const cellular = cluster.add(env.view("STUIStatusBarImageView", { label: "Сотовые данные" }));
   env.roots.push(win);
   env.advance(2500);
   env.setPref("clockSize", 130);
@@ -267,8 +267,8 @@ test("fallback: views outside the status bar tree are found by class name", () =
   const env = new FakeEnv().run();
   const win = env.view("UIWindow");
   const clock = win.add(env.view("STUIStatusBarStringView", { text: "9:41" }));
-  const battery = win.add(env.view("STUIStatusBarBatteryView"));
-  const wifi = win.add(env.view("STUIStatusBarWifiView"));
+  const battery = win.add(env.view("STUIStatusBarStaticBatteryView"));
+  const wifi = win.add(env.view("STUIStatusBarWifiSignalIconView"));
   const cellular = win.add(env.view("STUIStatusBarCellularSignalView"));
   env.roots.push(win);
   env.advance(2500);
@@ -280,6 +280,37 @@ test("fallback: views outside the status bar tree are found by class name", () =
   assertTransform(battery, 0.9, 0, 0);
   assertTransform(wifi, 1, 0, 3);
   assertTransform(cellular, 1, -5, 0);
+});
+
+test("iOS 27 classes: StaticBatteryView and WifiSignalIconView are recognised, inner views are not scaled twice", () => {
+  const env = new FakeEnv().run();
+  const win = env.view("UIWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const clock = fg.add(env.view("STUIStatusBarStringView", { text: "9:41" }));
+  const cellular = fg.add(env.view("STUIStatusBarCellularSignalView"));
+  const wifi = fg.add(env.view("STUIStatusBarWifiSignalIconView"));
+  const wifiImage = wifi.add(env.view("UIImageView"));
+  const wifiSignal = wifi.add(env.view("STUIStatusBarSignalView"));
+  const battery = fg.add(env.view("STUIStatusBarStaticBatteryView"));
+  const batteryBody = battery.add(env.view("_UIStaticBatteryView"));
+  env.roots.push(win);
+  env.advance(2500);
+  env.setPref("clockSize", 105);
+  env.setPref("clockX", -10);
+  env.setPref("batterySize", 110);
+  env.setPref("batteryX", 10);
+  env.setPref("wifiSize", 105);
+  env.setPref("wifiX", 10);
+  env.setPref("cellularSize", 105);
+  env.setPref("cellularX", 10);
+  assertTransform(clock, 1.05, -10, 0);
+  assertTransform(battery, 1.1, 10, 0);
+  assertTransform(wifi, 1.05, 10, 0);
+  assertTransform(cellular, 1.05, 10, 0);
+  assertIdentity(wifiImage, "the SF Symbol image inside the Wi-Fi view is part of the Wi-Fi view");
+  assertIdentity(wifiSignal, "the signal view inside the Wi-Fi view must not be scaled twice");
+  assertIdentity(batteryBody, "the battery body inside the battery view must not be scaled twice");
 });
 
 test("a rebuilt status bar is picked up after the old views are gone", () => {
