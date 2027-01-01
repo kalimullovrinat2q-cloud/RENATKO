@@ -60,6 +60,81 @@ class FakeView {
   accessibilityLabel() { return this.label; }
 }
 
+// CGAffineTransformConcat(a, b) = a * b
+function concat(a, b) {
+  return [
+    a[0] * b[0] + a[1] * b[2],
+    a[0] * b[1] + a[1] * b[3],
+    a[2] * b[0] + a[3] * b[2],
+    a[2] * b[1] + a[3] * b[3],
+    a[4] * b[0] + a[5] * b[2] + b[4],
+    a[4] * b[1] + a[5] * b[3] + b[5],
+  ];
+}
+
+class FakeIdentifier {
+  constructor(text) { this.text = text; }
+  stringRepresentation() { return this.text; }
+  description() { return `<STUIStatusBarIdentifier: ${this.text}>`; }
+  respondsToSelector_(sel) { return sel === "stringRepresentation" || sel === "description"; }
+}
+
+// STUIStatusBarDisplayItem: owns the view's transform through viewTransform, like SystemStatusUI does:
+// view.transform = dynamicScale * viewTransform * transform (or dynamicHiding while hidden).
+class FakeDisplayItem {
+  constructor(env, options = {}) {
+    this.env = env;
+    this.id = env.nextId++;
+    this.className = "STUIStatusBarDisplayItem";
+    this.identifierText = options.identifier ?? "";
+    this.viewValue = options.view ?? null;
+    this.makeView = options.makeView ?? null;
+    this.container = options.container ?? null;
+    this.viewTransformValue = IDENTITY.slice();
+    this.transformValue = IDENTITY.slice();
+    this.dynamicScaleValue = IDENTITY.slice();
+    this.dynamicHidingValue = IDENTITY.slice();
+    this.dynamicallyHidden = false;
+    this.viewTransformSets = 0;
+    this.computes = 0;
+    this.viewCalls = 0;
+  }
+  hash() { return this.id; }
+  identifier() { return new FakeIdentifier(this.identifierText); }
+  containerView() { return this.container; }
+  view() {
+    this.viewCalls++;
+    if (!this.viewValue && this.makeView) {
+      this.viewValue = this.makeView();
+      this._updateComputedTransform();
+    }
+    return this.viewValue;
+  }
+  viewTransform() { return this.viewTransformValue.slice(); }
+  setViewTransform_(t) { this.viewTransformValue = Array.from(t); this.viewTransformSets++; this._updateComputedTransform(); }
+  setTransform_(t) { this.transformValue = Array.from(t); this._updateComputedTransform(); }
+  setDynamicScaleTransform_(t) { this.dynamicScaleValue = Array.from(t); this._updateComputedTransform(); }
+  setDynamicHidingTransform_(t) { this.dynamicHidingValue = Array.from(t); this._updateComputedTransform(); }
+  _updateComputedTransform() {
+    const orig = () => this.applyComputedTransform();
+    const fn = this.env.hookFor("STUIStatusBarDisplayItem", "_updateComputedTransform");
+    if (fn) fn(this, orig);
+    else orig();
+  }
+  applyComputedTransform() {
+    this.computes++;
+    if (!this.viewValue) return;
+    if (this.dynamicallyHidden) {
+      this.viewValue.transformValue = this.dynamicHidingValue.slice();
+      return;
+    }
+    this.viewValue.transformValue = concat(this.dynamicScaleValue, concat(this.viewTransformValue, this.transformValue));
+  }
+  respondsToSelector_(sel) {
+    return sel === "identifier" || sel === "containerView" || sel === "view" || sel === "viewTransform" || sel === "setViewTransform:";
+  }
+}
+
 class FakeEnv {
   constructor() {
     this.prefs = {};
@@ -77,9 +152,11 @@ class FakeEnv {
       STUIStatusBar: ["layoutSubviews"],
       STUIStatusBarForegroundView: ["layoutSubviews", "didMoveToWindow"],
       STUIStatusBarStringView: ["setText:", "setAttributedText:", "applyStyleAttributes:"],
+      STUIStatusBarDisplayItem: ["_updateComputedTransform"],
     };
   }
   view(className, options) { return new FakeView(this, className, options); }
+  displayItem(options) { return new FakeDisplayItem(this, options); }
   viewsOf(name) {
     const out = [];
     const walk = (v) => {
@@ -114,14 +191,21 @@ class FakeEnv {
     }
     this.now = target;
   }
-  callHook(cls, sel) {
+  hookFor(cls, sel) {
+    for (let i = this.hooks.length - 1; i >= 0; i--) if (this.hooks[i].cls === cls && this.hooks[i].sel === sel) return this.hooks[i].fn;
+    return null;
+  }
+  invokeHook(cls, sel, self, orig, ...args) {
     let called = false;
     for (const h of this.hooks) {
       if (h.cls !== cls || h.sel !== sel) continue;
       called = true;
-      h.fn(null, () => { this.origCalls.push(`${cls} ${sel}`); });
+      h.fn(self, orig, ...args);
     }
     return called;
+  }
+  callHook(cls, sel) {
+    return this.invokeHook(cls, sel, null, () => { this.origCalls.push(`${cls} ${sel}`); });
   }
   run() {
     const context = vm.createContext({
@@ -166,6 +250,49 @@ function assertTransform(view, scale, x, y, message) {
 }
 function assertIdentity(view, message) {
   assert.deepEqual(rounded(view.transformValue), IDENTITY, message ?? "identity");
+}
+function assertViewTransform(item, scale, x, y, message) {
+  assert.deepEqual(rounded(item.viewTransformValue), rounded([scale, 0, 0, scale, x, y]), message ?? "display item viewTransform");
+}
+
+// iOS 27 status bar as SystemStatusUI builds it: the views are owned by STUIStatusBarDisplayItem objects,
+// and the silent-mode bell is a plain STUIStatusBarImageView (no hint in its class name).
+function displayScene(env) {
+  const win = env.view("UIWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const clock = fg.add(env.view("STUIStatusBarStringView", { text: "6:29" }));
+  const bell = fg.add(env.view("STUIStatusBarImageView"));
+  const cellular = fg.add(env.view("STUIStatusBarDualCellularSignalView"));
+  const network = fg.add(env.view("STUIStatusBarStringView", { text: "5G+" }));
+  const battery = fg.add(env.view("STUIStatusBarStaticBatteryView"));
+  const percent = fg.add(env.view("STUIStatusBarStringView", { text: "55%" }));
+  env.roots.push(win);
+  const items = {
+    clock: env.displayItem({ identifier: "STUIStatusBarTimeItem/time.time", view: clock, container: fg }),
+    bell: env.displayItem({ identifier: "STUIStatusBarIndicatorQuietModeItem/quietMode.quietMode", view: bell, container: fg }),
+    cellular: env.displayItem({ identifier: "STUIStatusBarCellularItem/signalStrength.signalStrength", view: cellular, container: fg }),
+    network: env.displayItem({ identifier: "STUIStatusBarCellularItem/type.type", view: network, container: fg }),
+    battery: env.displayItem({ identifier: "STUIStatusBarBatteryItem/staticIcon.staticIcon", view: battery, container: fg }),
+    percent: env.displayItem({ identifier: "STUIStatusBarBatteryItem/percent.percent", view: percent, container: fg }),
+  };
+  for (const key of Object.keys(items)) items[key]._updateComputedTransform();
+  return { win, bar, fg, clock, bell, cellular, network, battery, percent, items };
+}
+
+function applyPreset(env) {
+  env.setPref("clockSize", 105);
+  env.setPref("clockX", -10);
+  env.setPref("clockY", 0);
+  env.setPref("batterySize", 110);
+  env.setPref("batteryX", 10);
+  env.setPref("batteryY", 0);
+  env.setPref("wifiSize", 105);
+  env.setPref("wifiX", 10);
+  env.setPref("wifiY", 0);
+  env.setPref("cellularSize", 105);
+  env.setPref("cellularX", 10);
+  env.setPref("cellularY", 0);
 }
 
 test("classic status bar: size and offsets reach the four elements only", () => {
@@ -291,6 +418,175 @@ test("iOS 27 real bar: quiet-mode bell follows the clock, dual-SIM signal and 5G
   assertTransform(battery, 1.1, 10, 0);
   assertIdentity(cellInner, "the signal view inside dual-SIM cellular must not be scaled twice");
   assertIdentity(percent, "the battery percent label is part of the battery view");
+});
+
+test("display items: SpringBoard's transform reset keeps size and offsets", () => {
+  const env = new FakeEnv().run();
+  const scene = displayScene(env);
+  env.advance(12000);
+  for (const v of [scene.clock, scene.bell, scene.cellular, scene.network, scene.battery, scene.percent]) assertIdentity(v);
+
+  applyPreset(env);
+  assertTransform(scene.clock, 1.05, -10, 0);
+  assertTransform(scene.bell, 1.05, -10, 0, "the silent-mode bell follows the clock");
+  assertTransform(scene.cellular, 1.05, 10, 0);
+  assertTransform(scene.network, 1.05, 10, 0, "the 5G+ label follows cellular");
+  assertTransform(scene.battery, 1.1, 10, 0);
+  assertTransform(scene.percent, 1.1, 10, 0, "the battery percent label moves with the battery");
+  assertViewTransform(scene.items.clock, 1.05, -10, 0);
+  assertViewTransform(scene.items.bell, 1.05, -10, 0);
+  assertViewTransform(scene.items.cellular, 1.05, 10, 0);
+  assertViewTransform(scene.items.network, 1.05, 10, 0);
+  assertViewTransform(scene.items.battery, 1.1, 10, 0);
+  assertViewTransform(scene.items.percent, 1.1, 10, 0);
+
+  // -[STUIStatusBar _fixupDisplayItemAttributes]: SpringBoard resets every display item's transform to identity
+  for (const key of Object.keys(scene.items)) scene.items[key].setTransform_(IDENTITY);
+  assertTransform(scene.clock, 1.05, -10, 0, "the clock keeps its size after the status bar rebuild");
+  assertTransform(scene.bell, 1.05, -10, 0);
+  assertTransform(scene.cellular, 1.05, 10, 0);
+  assertTransform(scene.network, 1.05, 10, 0);
+  assertTransform(scene.battery, 1.1, 10, 0);
+  assertTransform(scene.percent, 1.1, 10, 0);
+  assertViewTransform(scene.items.clock, 1.05, -10, 0, "viewTransform is not part of the reset");
+
+  // Dynamic Island scale and hide animations: SpringBoard multiplies its own transform with ours
+  scene.items.clock.setDynamicScaleTransform_([0.8, 0, 0, 0.8, 0, 0]);
+  assertTransform(scene.clock, 1.05 * 0.8, -10, 0, "the animation transform is composed with ours");
+  scene.items.clock.dynamicallyHidden = true;
+  scene.items.clock.setDynamicHidingTransform_([0.5, 0, 0, 0.5, 0, 0]);
+  assertTransform(scene.clock, 0.5, 0, 0, "a hidden item follows the hiding transform");
+  scene.items.clock.dynamicallyHidden = false;
+  scene.items.clock.setDynamicScaleTransform_(IDENTITY);
+  assertTransform(scene.clock, 1.05, -10, 0, "after the animation the size and offsets are back");
+  assertViewTransform(scene.items.clock, 1.05, -10, 0, "viewTransform was never touched");
+  assert.ok(!/display item:|viewTransform:/.test(env.logs.join("\n")));
+});
+
+test("display items: a status bar built after the settings are set gets them at once", () => {
+  const env = new FakeEnv().run();
+  applyPreset(env);
+  // the app's status bar appears later: new views, new display items
+  const win = env.view("UIWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const clock = fg.add(env.view("STUIStatusBarStringView", { text: "6:30" }));
+  const bell = fg.add(env.view("STUIStatusBarImageView"));
+  const cellular = fg.add(env.view("STUIStatusBarDualCellularSignalView"));
+  const network = fg.add(env.view("STUIStatusBarStringView", { text: "5G+" }));
+  const battery = fg.add(env.view("STUIStatusBarStaticBatteryView"));
+  env.roots.push(win);
+  const items = [
+    env.displayItem({ identifier: "STUIStatusBarTimeItem/time.time", view: clock, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarIndicatorQuietModeItem/emphasizedQuietMode.emphasizedQuietMode", view: bell, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarCellularItem/signalStrength.signalStrength", view: cellular, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarCellularItem/type.type", view: network, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarBatteryItem/staticIcon.staticIcon", view: battery, container: fg }),
+  ];
+  // view creation calls -[STUIStatusBarDisplayItem _updateComputedTransform] for every new display item
+  for (const item of items) item._updateComputedTransform();
+  assertTransform(clock, 1.05, -10, 0);
+  assertTransform(bell, 1.05, -10, 0);
+  assertTransform(cellular, 1.05, 10, 0);
+  assertTransform(network, 1.05, 10, 0);
+  assertTransform(battery, 1.1, 10, 0);
+  for (const item of items) assert.ok(item.viewTransformSets > 0, "the transform lives in the display item's viewTransform");
+});
+
+test("display items: switch off clears viewTransform, switch on applies it again", () => {
+  const env = new FakeEnv().run();
+  const scene = displayScene(env);
+  env.advance(12000);
+  applyPreset(env);
+  assertTransform(scene.clock, 1.05, -10, 0);
+  assertTransform(scene.bell, 1.05, -10, 0);
+  assertTransform(scene.battery, 1.1, 10, 0);
+
+  env.setSwitch(false);
+  for (const key of Object.keys(scene.items)) {
+    assertViewTransform(scene.items[key], 1, 0, 0, "off restores the identity viewTransform");
+    assertIdentity(scene.items[key].viewValue, "off restores the original view transform");
+  }
+  env.advance(15000);
+  for (const key of Object.keys(scene.items)) {
+    assertViewTransform(scene.items[key], 1, 0, 0, "nothing is applied while the tweak is off");
+    assertIdentity(scene.items[key].viewValue);
+  }
+
+  env.setSwitch(true);
+  assertTransform(scene.clock, 1.05, -10, 0);
+  assertTransform(scene.bell, 1.05, -10, 0);
+  assertTransform(scene.cellular, 1.05, 10, 0);
+  assertTransform(scene.network, 1.05, 10, 0);
+  assertTransform(scene.battery, 1.1, 10, 0);
+  assertTransform(scene.percent, 1.1, 10, 0);
+});
+
+test("display items: the identifier names the element; inactive and unrelated items are left alone", () => {
+  const env = new FakeEnv().run();
+  const win = env.view("UIWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  // plain image views: only the display item identifier knows what they are
+  const bell = fg.add(env.view("STUIStatusBarImageView"));
+  const wifi = fg.add(env.view("STUIStatusBarImageView"));
+  const location = fg.add(env.view("STUIStatusBarImageView"));
+  const cellular = fg.add(env.view("STUIStatusBarCellularSignalView"));
+  env.roots.push(win);
+  const bellItem = env.displayItem({ identifier: "STUIStatusBarIndicatorQuietModeItem/quietMode.quietMode", view: bell, container: fg });
+  const wifiItem = env.displayItem({ identifier: "STUIStatusBarWifiItem/icon.icon", view: wifi, container: fg });
+  const locationItem = env.displayItem({ identifier: "STUIStatusBarLocationItem/location.location", view: location, container: fg });
+  // an item of another bar that is not on screen yet: no container view, no view
+  const offscreen = env.displayItem({ identifier: "STUIStatusBarTimeItem/time.time" });
+  // an item without a useful identifier: the view class still decides
+  const cellularItem = env.displayItem({ identifier: "", view: cellular, container: fg });
+  for (const item of [bellItem, wifiItem, locationItem, offscreen, cellularItem]) item._updateComputedTransform();
+  assert.equal(offscreen.viewCalls, 0, "the view of an inactive display item is never asked for");
+
+  applyPreset(env);
+  assertTransform(bell, 1.05, -10, 0, "quiet-mode bell is the clock");
+  assertViewTransform(bellItem, 1.05, -10, 0);
+  assertTransform(wifi, 1.05, 10, 0, "wifi item by identifier");
+  assertViewTransform(wifiItem, 1.05, 10, 0);
+  assertTransform(cellular, 1.05, 10, 0, "cellular item by view class");
+  assertViewTransform(cellularItem, 1.05, 10, 0);
+  assertIdentity(location, "the location indicator is not one of the four elements");
+  assertViewTransform(locationItem, 1, 0, 0, "unrelated display items keep the identity viewTransform");
+  assertViewTransform(offscreen, 1.05, -10, 0, "an off-screen display item gets the transform without a view");
+  assert.equal(offscreen.viewCalls, 0, "the view of an inactive display item is never asked for");
+  assert.ok(!/display item:|viewTransform:/.test(env.logs.join("\n")));
+});
+
+test("display items: a view created lazily inside the hook is registered once", () => {
+  const env = new FakeEnv().run();
+  applyPreset(env);
+  const win = env.view("UIWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const battery = env.view("STUIStatusBarStaticBatteryView");
+  env.roots.push(win);
+  // no identifier: the element is only known once the view getter has created the view (as SystemStatusUI does)
+  const item = env.displayItem({ container: fg, makeView: () => battery });
+  item._updateComputedTransform();
+  assertTransform(battery, 1.1, 10, 0);
+  assertViewTransform(item, 1.1, 10, 0);
+  assert.equal(item.viewTransformSets, 1, "viewTransform is written once");
+  item.setTransform_(IDENTITY);
+  assertTransform(battery, 1.1, 10, 0, "the lazy view keeps its size after a reset");
+  assert.ok(!/display item:|viewTransform:/.test(env.logs.join("\n")));
+});
+
+test("display items: neutral defaults do not touch viewTransform", () => {
+  const env = new FakeEnv().run();
+  const scene = displayScene(env);
+  env.advance(15000);
+  for (const key of Object.keys(scene.items)) {
+    const item = scene.items[key];
+    assertViewTransform(item, 1, 0, 0, "defaults leave viewTransform identity");
+    assert.equal(item.viewTransformSets, 0, "defaults never write viewTransform");
+    assertIdentity(item.viewValue);
+  }
+  for (const v of [scene.clock, scene.bell, scene.cellular, scene.network, scene.battery, scene.percent]) assert.equal(v.transformSets, 0);
 });
 
 test("clock with a silent-mode attachment is still a clock", () => {

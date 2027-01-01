@@ -3,9 +3,16 @@
 // Every element gets its own size (50-200 %) and X/Y offset in points.
 //
 // How it works: SpringBoard lays the status bar items out with Auto Layout, so the tweak does not touch frames.
-// It finds the item views (STUIStatusBar / STUIStatusBarForegroundView subtree plus a few known class names) and
-// gives each one a CGAffineTransform: scale around its own centre + translation in points. Hooks on the status bar
-// layout and the clock/battery text schedule a new search when SpringBoard rebuilds its views.
+// It gives each element a CGAffineTransform: scale around its own centre + translation in points.
+// The transform goes into the display item's viewTransform (STUIStatusBarDisplayItem): SpringBoard composes it
+// with its own transforms on every update (dynamicScale * viewTransform * transform), so the size and offsets
+// survive the status bar rebuilds and animations that happen when an app is opened, and the identity reset in
+// -[STUIStatusBar _fixupDisplayItemAttributes] (which only clears the display item's transform) does not wipe them.
+// A display item is recognised by its identifier (e.g. "STUIStatusBarIndicatorQuietModeItem/quietMode.quietMode"
+// is the silent-mode bell, "STUIStatusBarCellularItem/type.type" is "5G+"), so the bell and the network type are
+// found even when their view is a plain image or string view. Views without a display item (the Duo cluster and
+// older bars) get the transform directly via setTransform:, as before.
+// Hooks on the status bar layout and the clock/battery text schedule a new search when SpringBoard rebuilds views.
 
 const ELEMENTS = ["clock", "battery", "wifi", "cellular"];
 const IDENTITY = [1, 0, 0, 1, 0, 0];
@@ -22,6 +29,12 @@ const FALLBACK = {
 let active = true;
 let current = readSettings();
 let tracked = [];
+let displays = [];
+let displayByHash = {};
+let displayByView = {};
+let displayOk = true;
+let inDisplay = false;
+let displayError = "";
 let lastSummary = "";
 let lastDiscoverAt = 0;
 let discoverPending = false;
@@ -132,6 +145,140 @@ function classify(view, name) {
   }
   if (!category && name.indexOf("StatusBar") >= 0) category = categoryFromHint(view);
   return category;
+}
+
+// ---- display items (STUIStatusBarDisplayItem) ----
+// The display item identifier looks like "STUIStatusBarTimeItem/time.time" (item class + string), so it names the
+// element even when the view behind it is a plain STUIStatusBarImageView (quiet-mode bell) or STUIStatusBarStringView.
+function displayCategory(di) {
+  let text = "";
+  try {
+    if (di.respondsToSelector_("identifier")) {
+      const ident = di.identifier();
+      if (ident) {
+        if (ident.respondsToSelector_("stringRepresentation")) {
+          const rep = ident.stringRepresentation();
+          if (typeof rep === "string") text += " " + rep;
+        }
+        if (!text && ident.respondsToSelector_("description")) {
+          const desc = ident.description();
+          if (typeof desc === "string") text += " " + desc;
+        }
+      }
+    }
+  } catch (e) { text = ""; }
+  const s = text.toLowerCase();
+  if (s) {
+    if (s.indexOf("quiet") >= 0 || s.indexOf("silent") >= 0 || s.indexOf("silence") >= 0 || s.indexOf("mute") >= 0) return "clock";
+    if (s.indexOf("time") >= 0 || s.indexOf("clock") >= 0) return "clock";
+    if (s.indexOf("battery") >= 0) return "battery";
+    if (s.indexOf("wifi") >= 0 || s.indexOf("wi-fi") >= 0) return "wifi";
+    if (s.indexOf("cellular") >= 0 || s.indexOf("signal") >= 0) return "cellular";
+  }
+  const view = displayView(di);
+  if (view) {
+    const category = classify(view, classOf(view));
+    if (category === "signal") return "cellular";
+    if (category) return category;
+  }
+  return null;
+}
+
+// Only an active display item has a container view; its view getter would create a new view otherwise.
+function displayView(di) {
+  try {
+    if (!di.respondsToSelector_("containerView")) return null;
+    if (!di.containerView()) return null;
+    if (!di.respondsToSelector_("view")) return null;
+    return di.view() || null;
+  } catch (e) { return null; }
+}
+
+function displayTransform(di) {
+  try {
+    if (di.respondsToSelector_("viewTransform")) return di.viewTransform();
+  } catch (e) { return null; }
+  return null;
+}
+
+function registerDisplay(di) {
+  if (!displayOk) return null;
+  let key = "";
+  try { key = String(di.hash()); } catch (e) { return null; }
+  let entry = displayByHash[key];
+  if (entry) {
+    if (!entry.viewKey) {
+      const view = displayView(di);
+      if (view) {
+        entry.viewKey = String(view.hash());
+        displayByView[entry.viewKey] = entry;
+      }
+    }
+    return entry;
+  }
+  const category = displayCategory(di);
+  if (!category) return null;
+  // The view getter can run _updateComputedTransform again, so the entry may exist by now.
+  entry = displayByHash[key];
+  if (!entry) {
+    entry = { di: di, cat: category, viewKey: "", applied: false };
+    displayByHash[key] = entry;
+    displays.push(entry);
+  }
+  if (!entry.viewKey) {
+    const view = displayView(di);
+    if (view) {
+      entry.viewKey = String(view.hash());
+      displayByView[entry.viewKey] = entry;
+    }
+  }
+  return entry;
+}
+
+function setDisplayTransform(entry, want) {
+  const cur = displayTransform(entry.di);
+  if (cur === null) { displayOk = false; return; }
+  if (sameTransform(cur, want)) return;
+  const was = inDisplay;
+  inDisplay = true;
+  try {
+    entry.di.setViewTransform_(want);
+  } catch (e) {
+    displayOk = false;
+    if (!displayError) { displayError = String(e); log("viewTransform:", displayError); }
+  } finally {
+    inDisplay = was;
+  }
+}
+
+function applyDisplay(entry) {
+  if (!displayOk) return;
+  const want = transformOf(current[entry.cat]);
+  if (isIdentity(want)) {
+    if (entry.applied) {
+      entry.applied = false;
+      setDisplayTransform(entry, IDENTITY);
+    }
+    return;
+  }
+  entry.applied = true;
+  setDisplayTransform(entry, want);
+}
+
+// SpringBoard recomputes a display item's transform in -_updateComputedTransform (from _fixupDisplayItemAttributes,
+// Dynamic Island scale/hide animations, layout). Putting our transform into viewTransform before the original runs
+// makes SpringBoard apply it together with its own transforms instead of overwriting it.
+function onComputedTransform(di, orig) {
+  try {
+    if (active && !inDisplay && displayOk) {
+      const entry = registerDisplay(di);
+      if (entry) applyDisplay(entry);
+    }
+  } catch (e) {
+    displayOk = false;
+    if (!displayError) { displayError = String(e); log("display item:", displayError); }
+  }
+  orig();
 }
 
 function discover() {
@@ -249,6 +396,14 @@ function discover() {
 }
 
 function applyItem(item) {
+  const entry = displayByView[String(item.view.hash())];
+  if (entry && displayOk) {
+    const want = transformOf(current[entry.cat]);
+    if (isIdentity(want) && !entry.applied && item.applied) item.view.setTransform_(IDENTITY);
+    item.applied = false;
+    applyDisplay(entry);
+    return;
+  }
   const want = transformOf(current[item.name]);
   if (isIdentity(want)) {
     if (item.applied) {
@@ -264,27 +419,46 @@ function applyItem(item) {
 function applyAll() {
   if (!active) return;
   for (let i = 0; i < tracked.length; i++) applyItem(tracked[i]);
+  if (!displayOk) return;
+  for (let i = 0; i < displays.length; i++) applyDisplay(displays[i]);
 }
 
 function resetAll() {
   for (let i = 0; i < tracked.length; i++) {
     const item = tracked[i];
+    if (displayOk && displayByView[String(item.view.hash())]) {
+      item.applied = false;
+      continue;
+    }
     if (item.applied) {
       item.view.setTransform_(IDENTITY);
       item.applied = false;
+    }
+  }
+  if (!displayOk) return;
+  for (let i = 0; i < displays.length; i++) {
+    const entry = displays[i];
+    if (entry.applied) {
+      entry.applied = false;
+      setDisplayTransform(entry, IDENTITY);
     }
   }
 }
 
 function tick() {
   if (!active) return;
-  if (!tracked.length) {
+  if (!tracked.length && !displays.length) {
     scheduleDiscover(0.1);
     return;
   }
   let stale = false;
   for (let i = 0; i < tracked.length; i++) {
     const item = tracked[i];
+    const entry = displayByView[String(item.view.hash())];
+    if (entry && displayOk) {
+      if (!item.view.window()) stale = true;
+      continue;
+    }
     const want = transformOf(current[item.name]);
     if (!item.applied && isIdentity(want)) continue;
     if (!item.view.window()) {
@@ -292,6 +466,14 @@ function tick() {
       continue;
     }
     if (!sameTransform(item.view.transform(), want)) item.view.setTransform_(want);
+  }
+  if (displayOk) {
+    for (let i = 0; i < displays.length; i++) {
+      const entry = displays[i];
+      const want = transformOf(current[entry.cat]);
+      if (isIdentity(want) && !entry.applied) continue;
+      applyDisplay(entry);
+    }
   }
   if (stale) scheduleDiscover(0.1);
 }
@@ -310,6 +492,10 @@ function scheduleDiscover(delay) {
 }
 
 function installHooks() {
+  const displayHooked = hook("STUIStatusBarDisplayItem", "_updateComputedTransform", (self, orig) => {
+    onComputedTransform(self, orig);
+  });
+  if (!displayHooked) log("hook unavailable:", "STUIStatusBarDisplayItem", "_updateComputedTransform");
   const hooks = [
     ["STUIStatusBar", "layoutSubviews"],
     ["STUIStatusBarForegroundView", "layoutSubviews"],
