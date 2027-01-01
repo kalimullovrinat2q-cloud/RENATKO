@@ -4,14 +4,18 @@
 //
 // How it works: SpringBoard lays the status bar items out with Auto Layout, so the tweak does not touch frames.
 // It gives each element a CGAffineTransform: scale around its own centre + translation in points.
-// The transform goes into the display item's viewTransform (STUIStatusBarDisplayItem): SpringBoard composes it
-// with its own transforms on every update (dynamicScale * viewTransform * transform), so the size and offsets
-// survive the status bar rebuilds and animations that happen when an app is opened, and the identity reset in
-// -[STUIStatusBar _fixupDisplayItemAttributes] (which only clears the display item's transform) does not wipe them.
+// In iOS 26/27 every status bar view belongs to an STUIStatusBarDisplayItem, which computes the view's transform
+// in -_updateComputedTransform (dynamicScale * viewTransform * transform, or dynamicHidingTransform while the item
+// is hidden) and writes it to the view. The tweak leaves that state alone: after the original method has run, it
+// multiplies its own transform into the view's transform. So SpringBoard's own animations (Dynamic Island, Control
+// Center, app transitions) keep working, and every recompute — including the identity reset in
+// -[STUIStatusBar _fixupDisplayItemAttributes] — puts the size and offsets back on the view at once.
 // A display item is recognised by its identifier (e.g. "STUIStatusBarIndicatorQuietModeItem/quietMode.quietMode"
-// is the silent-mode bell, "STUIStatusBarCellularItem/type.type" is "5G+"), so the bell and the network type are
-// found even when their view is a plain image or string view. Views without a display item (the Duo cluster and
-// older bars) get the transform directly via setTransform:, as before.
+// is the silent-mode bell, the other "STUIStatusBarIndicator*" items are the Focus / Do Not Disturb / sleep
+// indicators, "STUIStatusBarCellularItem/type.type" is "5G+"), so they are found even when the view behind them is
+// a plain image view. Views without a display item (the Duo cluster, older bars) get the transform directly.
+// Control Center and Cover Sheet bars are left alone: their items sit in their own glass containers and a shift
+// there pushes the battery out of its capsule.
 // Hooks on the status bar layout and the clock/battery text schedule a new search when SpringBoard rebuilds views.
 
 const ELEMENTS = ["clock", "battery", "wifi", "cellular"];
@@ -25,6 +29,8 @@ const FALLBACK = {
   wifi: ["STUIStatusBarWifiSignalIconView", "STUIStatusBarWifiSignalView", "STUIStatusBarWifiView", "STUIStatusBarWifiItemView"],
   cellular: ["STUIStatusBarCellularSignalView", "STUIStatusBarCellularItemView", "STUIStatusBarSignalView"],
 };
+// Status bars of system overlays: their items live in their own clipped glass containers.
+const OVERLAY_HINTS = ["controlcenter", "ccui", "coversheet", "notificationcenter", "lockscreen"];
 
 let active = true;
 let current = readSettings();
@@ -32,9 +38,9 @@ let tracked = [];
 let displays = [];
 let displayByHash = {};
 let displayByView = {};
-let displayOk = true;
-let inDisplay = false;
-let displayError = "";
+let loggedItems = {};
+let loggedItemsCount = 0;
+let loggedError = "";
 let lastSummary = "";
 let lastDiscoverAt = 0;
 let discoverPending = false;
@@ -73,7 +79,34 @@ function sameTransform(a, b) {
 
 function isIdentity(t) { return sameTransform(t, IDENTITY); }
 
+// CGAffineTransformConcat(a, b) = a * b: p * a first, then * b.
+function concat(a, b) {
+  return [
+    a[0] * b[0] + a[1] * b[2],
+    a[0] * b[1] + a[1] * b[3],
+    a[2] * b[0] + a[3] * b[2],
+    a[2] * b[1] + a[3] * b[3],
+    a[4] * b[0] + a[5] * b[2] + b[4],
+    a[4] * b[1] + a[5] * b[3] + b[5],
+  ];
+}
+
+// Only the tweak's own transforms (scale around the centre + offset) are ever inverted.
+function inverseOf(t) {
+  const a = Number(t[0]);
+  const d = Number(t[3]);
+  if (!a || !d) return IDENTITY.slice();
+  return [1 / a, 0, 0, 1 / d, -Number(t[4]) / a, -Number(t[5]) / d];
+}
+
 function classOf(view) { return String(view.class()); }
+
+function logError(what, error) {
+  const text = String(error);
+  if (loggedError === text) return;
+  loggedError = text;
+  log("display error:", what, text);
+}
 
 function clockLike(text) {
   if (typeof text !== "string" || text.length < 4 || text.length > 64) return false;
@@ -107,8 +140,8 @@ function categoryFromName(name) {
   if (n.indexOf("wifi") >= 0 || n.indexOf("wi-fi") >= 0) return "wifi";
   if (n.indexOf("cellular") >= 0) return "cellular";
   if (n.indexOf("clock") >= 0 || n.indexOf("timeitem") >= 0 || n.indexOf("timeview") >= 0 || n.indexOf("timelabel") >= 0) return "clock";
-  // The silent-mode bell (quiet mode indicator) sits right next to the clock and travels with it.
-  if (n.indexOf("silent") >= 0 || n.indexOf("mute") >= 0 || n.indexOf("quiet") >= 0) return "clock";
+  // The silent-mode bell and the Focus / Do Not Disturb / sleep indicators sit next to the clock and travel with it.
+  if (n.indexOf("silent") >= 0 || n.indexOf("silence") >= 0 || n.indexOf("mute") >= 0 || n.indexOf("quiet") >= 0 || n.indexOf("focus") >= 0) return "clock";
   if (n.indexOf("signal") >= 0) return "signal";
   return null;
 }
@@ -131,6 +164,7 @@ function categoryFromHint(view) {
   if (hint.indexOf("cellular") >= 0 || hint.indexOf("carrier") >= 0 || hint.indexOf("сотовая") >= 0 || hint.indexOf("сотовые") >= 0) return "cellular";
   if (hint.indexOf("clock") >= 0 || hint.indexOf("часы") >= 0 || hint.indexOf("время") >= 0) return "clock";
   if (hint.indexOf("silent") >= 0 || hint.indexOf("mute") >= 0 || hint.indexOf("quiet") >= 0 || hint.indexOf("без звука") >= 0 || hint.indexOf("тихий режим") >= 0) return "clock";
+  if (hint.indexOf("focus") >= 0 || hint.indexOf("фокус") >= 0 || hint.indexOf("не беспокоить") >= 0 || hint.indexOf("небеспокоить") >= 0 || hint.indexOf("режим сна") >= 0) return "clock";
   return null;
 }
 
@@ -149,8 +183,8 @@ function classify(view, name) {
 
 // ---- display items (STUIStatusBarDisplayItem) ----
 // The display item identifier looks like "STUIStatusBarTimeItem/time.time" (item class + string), so it names the
-// element even when the view behind it is a plain STUIStatusBarImageView (quiet-mode bell) or STUIStatusBarStringView.
-function displayCategory(di) {
+// element even when the view behind it is a plain STUIStatusBarImageView (silent-mode bell, Focus / sleep icons).
+function identifierText(di) {
   let text = "";
   try {
     if (di.respondsToSelector_("identifier")) {
@@ -158,29 +192,29 @@ function displayCategory(di) {
       if (ident) {
         if (ident.respondsToSelector_("stringRepresentation")) {
           const rep = ident.stringRepresentation();
-          if (typeof rep === "string") text += " " + rep;
+          if (typeof rep === "string") text += rep;
         }
         if (!text && ident.respondsToSelector_("description")) {
           const desc = ident.description();
-          if (typeof desc === "string") text += " " + desc;
+          if (typeof desc === "string") text += desc;
         }
       }
     }
   } catch (e) { text = ""; }
+  return text;
+}
+
+function categoryFromIdentifier(text) {
   const s = text.toLowerCase();
-  if (s) {
-    if (s.indexOf("quiet") >= 0 || s.indexOf("silent") >= 0 || s.indexOf("silence") >= 0 || s.indexOf("mute") >= 0) return "clock";
-    if (s.indexOf("time") >= 0 || s.indexOf("clock") >= 0) return "clock";
-    if (s.indexOf("battery") >= 0) return "battery";
-    if (s.indexOf("wifi") >= 0 || s.indexOf("wi-fi") >= 0) return "wifi";
-    if (s.indexOf("cellular") >= 0 || s.indexOf("signal") >= 0) return "cellular";
-  }
-  const view = displayView(di);
-  if (view) {
-    const category = classify(view, classOf(view));
-    if (category === "signal") return "cellular";
-    if (category) return category;
-  }
+  if (!s) return null;
+  if (s.indexOf("quiet") >= 0 || s.indexOf("silent") >= 0 || s.indexOf("silence") >= 0 || s.indexOf("mute") >= 0) return "clock";
+  // Every STUIStatusBarIndicator*Item is one of the icons next to the clock: silent mode, Focus / Do Not Disturb,
+  // sleep and the other modes, plus location, alarm and friends.
+  if (s.indexOf("indicator") >= 0 || s.indexOf("focus") >= 0) return "clock";
+  if (s.indexOf("time") >= 0 || s.indexOf("clock") >= 0) return "clock";
+  if (s.indexOf("battery") >= 0) return "battery";
+  if (s.indexOf("wifi") >= 0 || s.indexOf("wi-fi") >= 0) return "wifi";
+  if (s.indexOf("cellular") >= 0 || s.indexOf("signal") >= 0) return "cellular";
   return null;
 }
 
@@ -194,91 +228,200 @@ function displayView(di) {
   } catch (e) { return null; }
 }
 
-function displayTransform(di) {
+// The view the display item already owns; never creates one.
+function existingView(di) {
   try {
-    if (di.respondsToSelector_("viewTransform")) return di.viewTransform();
-  } catch (e) { return null; }
+    if (di.respondsToSelector_("valueForKey:")) {
+      const view = di.valueForKey_("_view");
+      if (view && typeof view === "object") return view;
+    }
+  } catch (e) {}
   return null;
 }
 
+function displayHidden(di) {
+  try {
+    if (di.respondsToSelector_("dynamicallyHidden")) return !!di.dynamicallyHidden();
+  } catch (e) {}
+  return false;
+}
+
+// The class of an overlay window/view the element lives in, or "" for the normal status bar.
+function overlayOf(view) {
+  if (!view) return "";
+  let current = view;
+  let windowChecked = false;
+  for (let depth = 0; current && depth < 12; depth++) {
+    try {
+      const name = classOf(current);
+      const low = name.toLowerCase();
+      for (let i = 0; i < OVERLAY_HINTS.length; i++) if (low.indexOf(OVERLAY_HINTS[i]) >= 0) return name;
+    } catch (e) {}
+    if (!windowChecked) {
+      windowChecked = true;
+      try {
+        const win = current.window();
+        if (win) {
+          const wn = classOf(win);
+          const low = wn.toLowerCase();
+          for (let i = 0; i < OVERLAY_HINTS.length; i++) if (low.indexOf(OVERLAY_HINTS[i]) >= 0) return wn;
+        }
+      } catch (e) {}
+    }
+    try { current = current.superview(); } catch (e) { current = null; }
+  }
+  return "";
+}
+
+function displayCategory(di) {
+  const fromText = categoryFromIdentifier(identifierText(di));
+  if (fromText) return fromText;
+  const view = displayView(di);
+  if (view) {
+    const category = classify(view, classOf(view));
+    if (category === "signal") return "cellular";
+    if (category) return category;
+  }
+  return null;
+}
+
+function logItem(text, di, entry) {
+  const name = text || "(no identifier)";
+  if (loggedItems[name] || loggedItemsCount >= 80) return;
+  loggedItems[name] = true;
+  loggedItemsCount++;
+  let viewName = "?";
+  let windowName = "";
+  try {
+    const view = existingView(di);
+    const container = view ? view : (di.respondsToSelector_("containerView") ? di.containerView() : null);
+    if (container) {
+      viewName = view ? classOf(view) : "no view";
+      const win = container.window();
+      if (win) windowName = classOf(win);
+    }
+  } catch (e) {}
+  const state = !entry ? "unused" : entry.skip ? "skip " + entry.skip : entry.cat;
+  log("item:", name, "|", viewName, windowName, "|", state);
+}
+
+function adoptView(entry, view) {
+  if (!view) return;
+  if (!entry.view) entry.view = view;
+  try {
+    const key = String(view.hash());
+    if (entry.viewKey !== key) {
+      entry.viewKey = key;
+      displayByView[key] = entry;
+    }
+  } catch (e) {}
+  if (!entry.checked) {
+    entry.checked = true;
+    entry.skip = overlayOf(view);
+  }
+}
+
 function registerDisplay(di) {
-  if (!displayOk) return null;
   let key = "";
   try { key = String(di.hash()); } catch (e) { return null; }
   let entry = displayByHash[key];
   if (entry) {
-    if (!entry.viewKey) {
-      const view = displayView(di);
-      if (view) {
-        entry.viewKey = String(view.hash());
-        displayByView[entry.viewKey] = entry;
-      }
-    }
+    if (!entry.view) adoptView(entry, existingView(di));
     return entry;
   }
+  const text = identifierText(di);
   const category = displayCategory(di);
-  if (!category) return null;
+  if (!category) {
+    logItem(text, di, null);
+    return null;
+  }
   // The view getter can run _updateComputedTransform again, so the entry may exist by now.
   entry = displayByHash[key];
   if (!entry) {
-    entry = { di: di, cat: category, viewKey: "", applied: false };
+    entry = { di: di, cat: category, name: text, view: null, viewKey: "", checked: false, skip: "", applied: false, last: null, lastWant: null, dead: false };
     displayByHash[key] = entry;
     displays.push(entry);
-  }
-  if (!entry.viewKey) {
-    const view = displayView(di);
-    if (view) {
-      entry.viewKey = String(view.hash());
-      displayByView[entry.viewKey] = entry;
+    let view = existingView(di);
+    if (!view) view = displayView(di);
+    if (view) adoptView(entry, view);
+    if (!entry.checked) {
+      let container = null;
+      try { if (di.respondsToSelector_("containerView")) container = di.containerView(); } catch (e) { container = null; }
+      entry.checked = true;
+      entry.skip = container ? overlayOf(container) : "";
     }
+    logItem(text, di, entry);
   }
   return entry;
 }
 
-function setDisplayTransform(entry, want) {
-  const cur = displayTransform(entry.di);
-  if (cur === null) { displayOk = false; return; }
-  if (sameTransform(cur, want)) return;
-  const was = inDisplay;
-  inDisplay = true;
-  try {
-    entry.di.setViewTransform_(want);
-  } catch (e) {
-    displayOk = false;
-    if (!displayError) { displayError = String(e); log("viewTransform:", displayError); }
-  } finally {
-    inDisplay = was;
-  }
-}
-
 function applyDisplay(entry) {
-  if (!displayOk) return;
+  if (entry.skip || entry.dead) return;
   const want = transformOf(current[entry.cat]);
+  const view = entry.view || existingView(entry.di);
+  if (view && !entry.view) adoptView(entry, view);
+  if (entry.skip) return;
+  if (!view) {
+    entry.applied = !isIdentity(want);
+    if (isIdentity(want)) { entry.last = null; entry.lastWant = null; }
+    return;
+  }
+  let cur = null;
+  try { cur = view.transform(); } catch (e) { entry.dead = true; return; }
+  if (!cur || cur.length < 6) return;
+  // If the view still carries the transform we composed last time, strip it to get SpringBoard's own transform.
+  let base = cur;
+  if (entry.last && entry.lastWant && sameTransform(cur, entry.last)) base = concat(cur, inverseOf(entry.lastWant));
   if (isIdentity(want)) {
-    if (entry.applied) {
-      entry.applied = false;
-      setDisplayTransform(entry, IDENTITY);
+    entry.applied = false;
+    entry.last = null;
+    entry.lastWant = null;
+    if (!sameTransform(cur, base)) {
+      try { view.setTransform_(base); } catch (e) { entry.dead = true; }
     }
     return;
   }
+  const composed = concat(base, want);
   entry.applied = true;
-  setDisplayTransform(entry, want);
+  entry.last = composed;
+  entry.lastWant = want;
+  if (!sameTransform(cur, composed)) {
+    try {
+      view.setTransform_(composed);
+    } catch (e) {
+      entry.dead = true;
+      logError("transform:", e);
+    }
+  }
 }
 
-// SpringBoard recomputes a display item's transform in -_updateComputedTransform (from _fixupDisplayItemAttributes,
-// Dynamic Island scale/hide animations, layout). Putting our transform into viewTransform before the original runs
-// makes SpringBoard apply it together with its own transforms instead of overwriting it.
-function onComputedTransform(di, orig) {
+function clearDisplay(entry) {
+  const last = entry.last;
+  const lastWant = entry.lastWant;
+  entry.applied = false;
+  entry.last = null;
+  entry.lastWant = null;
+  if (!last || !lastWant || entry.dead) return;
+  const view = entry.view;
+  if (!view) return;
   try {
-    if (active && !inDisplay && displayOk) {
-      const entry = registerDisplay(di);
-      if (entry) applyDisplay(entry);
-    }
-  } catch (e) {
-    displayOk = false;
-    if (!displayError) { displayError = String(e); log("display item:", displayError); }
-  }
+    const cur = view.transform();
+    if (!cur || !sameTransform(cur, last)) return;
+    const base = concat(cur, inverseOf(lastWant));
+    if (!sameTransform(cur, base)) view.setTransform_(base);
+  } catch (e) { entry.dead = true; }
+}
+
+// SpringBoard computes a display item's transform in -_updateComputedTransform (from _fixupDisplayItemAttributes,
+// Dynamic Island / Control Center animations, layout) and writes it to the view. Composing our transform right
+// after the original has run keeps SpringBoard's animation and leaves our size and offsets on the view.
+function onComputedTransform(di, orig) {
+  let entry = null;
+  try { entry = registerDisplay(di); } catch (e) { logError("register:", e); }
   orig();
+  try {
+    if (active && entry && !entry.skip && !entry.dead && !displayHidden(di)) applyDisplay(entry);
+  } catch (e) { logError("compose:", e); }
 }
 
 function discover() {
@@ -346,11 +489,12 @@ function discover() {
   }
 
   // Outermost view of each kind: a battery percent label inside the battery view or signal bars inside the
-  // Wi-Fi view must not be scaled a second time.
+  // Wi-Fi view must not be scaled a second time. Overlay bars (Control Center, Cover Sheet) are left alone.
   const candidates = [];
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i];
     if (!node.category) continue;
+    if (overlayOf(node.view)) continue;
     const ancestors = [];
     let parent = node.view.superview();
     for (let d = 0; parent && d < 10; d++) {
@@ -395,54 +539,70 @@ function discover() {
   }
 }
 
+function viewKeyOf(view) {
+  try { return String(view.hash()); } catch (e) { return ""; }
+}
+
 function applyItem(item) {
-  const entry = displayByView[String(item.view.hash())];
-  if (entry && displayOk) {
-    const want = transformOf(current[entry.cat]);
-    if (isIdentity(want) && !entry.applied && item.applied) item.view.setTransform_(IDENTITY);
-    item.applied = false;
-    applyDisplay(entry);
-    return;
-  }
-  const want = transformOf(current[item.name]);
-  if (isIdentity(want)) {
-    if (item.applied) {
-      item.view.setTransform_(IDENTITY);
+  try {
+    const entry = displayByView[viewKeyOf(item.view)];
+    if (entry) {
+      if (entry.skip && item.applied) item.view.setTransform_(IDENTITY);
       item.applied = false;
+      applyDisplay(entry);
+      return;
     }
-    return;
+    const want = transformOf(current[item.name]);
+    if (isIdentity(want)) {
+      if (item.applied) {
+        item.view.setTransform_(IDENTITY);
+        item.applied = false;
+      }
+      return;
+    }
+    if (!sameTransform(item.view.transform(), want)) item.view.setTransform_(want);
+    item.applied = true;
+  } catch (e) {
+    item.applied = false;
+    logError("apply:", e);
   }
-  if (!sameTransform(item.view.transform(), want)) item.view.setTransform_(want);
-  item.applied = true;
 }
 
 function applyAll() {
   if (!active) return;
   for (let i = 0; i < tracked.length; i++) applyItem(tracked[i]);
-  if (!displayOk) return;
   for (let i = 0; i < displays.length; i++) applyDisplay(displays[i]);
 }
 
 function resetAll() {
   for (let i = 0; i < tracked.length; i++) {
     const item = tracked[i];
-    if (displayOk && displayByView[String(item.view.hash())]) {
-      item.applied = false;
-      continue;
-    }
-    if (item.applied) {
-      item.view.setTransform_(IDENTITY);
+    try {
+      const entry = displayByView[viewKeyOf(item.view)];
+      if (entry) {
+        item.applied = false;
+        continue;
+      }
+      if (item.applied) {
+        item.view.setTransform_(IDENTITY);
+        item.applied = false;
+      }
+    } catch (e) {
       item.applied = false;
     }
   }
-  if (!displayOk) return;
-  for (let i = 0; i < displays.length; i++) {
-    const entry = displays[i];
-    if (entry.applied) {
-      entry.applied = false;
-      setDisplayTransform(entry, IDENTITY);
-    }
-  }
+  for (let i = 0; i < displays.length; i++) clearDisplay(displays[i]);
+}
+
+function hasAnimations(view) {
+  try {
+    if (!view.respondsToSelector_("layer")) return false;
+    const layer = view.layer();
+    if (!layer) return false;
+    if (!layer.respondsToSelector_("animationKeys")) return false;
+    const keys = layer.animationKeys();
+    return !!(keys && keys.length);
+  } catch (e) { return false; }
 }
 
 function tick() {
@@ -454,26 +614,41 @@ function tick() {
   let stale = false;
   for (let i = 0; i < tracked.length; i++) {
     const item = tracked[i];
-    const entry = displayByView[String(item.view.hash())];
-    if (entry && displayOk) {
-      if (!item.view.window()) stale = true;
-      continue;
-    }
-    const want = transformOf(current[item.name]);
-    if (!item.applied && isIdentity(want)) continue;
-    if (!item.view.window()) {
+    try {
+      const entry = displayByView[viewKeyOf(item.view)];
+      if (entry) {
+        if (!item.view.window()) stale = true;
+        continue;
+      }
+      const want = transformOf(current[item.name]);
+      if (!item.applied && isIdentity(want)) continue;
+      if (!item.view.window()) {
+        stale = true;
+        continue;
+      }
+      if (!sameTransform(item.view.transform(), want)) item.view.setTransform_(want);
+    } catch (e) {
       stale = true;
+    }
+  }
+  for (let i = 0; i < displays.length; i++) {
+    const entry = displays[i];
+    if (entry.skip || entry.dead) continue;
+    const want = transformOf(current[entry.cat]);
+    if (isIdentity(want) && !entry.applied) continue;
+    const view = entry.view || existingView(entry.di);
+    if (!view) continue;
+    if (!entry.last) {
+      applyDisplay(entry);
       continue;
     }
-    if (!sameTransform(item.view.transform(), want)) item.view.setTransform_(want);
-  }
-  if (displayOk) {
-    for (let i = 0; i < displays.length; i++) {
-      const entry = displays[i];
-      const want = transformOf(current[entry.cat]);
-      if (isIdentity(want) && !entry.applied) continue;
-      applyDisplay(entry);
-    }
+    let cur = null;
+    try { cur = view.transform(); } catch (e) { entry.dead = true; continue; }
+    if (!cur || sameTransform(cur, entry.last)) continue;
+    if (displayHidden(entry.di)) continue;
+    // An animation in flight owns the view's transform for now; the next tick after it ends puts ours back.
+    if (hasAnimations(view)) continue;
+    applyDisplay(entry);
   }
   if (stale) scheduleDiscover(0.1);
 }

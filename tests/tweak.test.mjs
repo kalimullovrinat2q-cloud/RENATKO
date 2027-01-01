@@ -17,6 +17,12 @@ const script = fs.readFileSync(path.join(tweakDir, "tweak.js"), "utf8");
 
 const IDENTITY = [1, 0, 0, 1, 0, 0];
 
+class FakeLayer {
+  constructor(view) { this.view = view; }
+  respondsToSelector_(sel) { return sel === "animationKeys"; }
+  animationKeys() { return this.view.animations.slice(); }
+}
+
 class FakeView {
   constructor(env, className, options = {}) {
     this.env = env;
@@ -26,6 +32,7 @@ class FakeView {
     this.children = [];
     this.transformValue = IDENTITY.slice();
     this.transformSets = 0;
+    this.animations = [];
     this.textValue = options.text ?? null;
     this.identifier = options.identifier ?? null;
     this.label = options.label ?? null;
@@ -51,9 +58,10 @@ class FakeView {
   subviews() { return this.children.slice(); }
   transform() { return this.transformValue.slice(); }
   setTransform_(t) { this.transformValue = Array.from(t); this.transformSets++; }
+  layer() { return new FakeLayer(this); }
   respondsToSelector_(sel) {
     if (sel === "text") return this.textValue !== null;
-    return sel === "accessibilityIdentifier" || sel === "accessibilityLabel";
+    return sel === "accessibilityIdentifier" || sel === "accessibilityLabel" || sel === "layer";
   }
   text() { return this.textValue; }
   accessibilityIdentifier() { return this.identifier; }
@@ -79,8 +87,9 @@ class FakeIdentifier {
   respondsToSelector_(sel) { return sel === "stringRepresentation" || sel === "description"; }
 }
 
-// STUIStatusBarDisplayItem: owns the view's transform through viewTransform, like SystemStatusUI does:
+// STUIStatusBarDisplayItem: computes the view's transform, like SystemStatusUI does:
 // view.transform = dynamicScale * viewTransform * transform (or dynamicHiding while hidden).
+// viewTransform is SpringBoard's own state: the tweak must not write it, it composes onto view.transform.
 class FakeDisplayItem {
   constructor(env, options = {}) {
     this.env = env;
@@ -94,7 +103,7 @@ class FakeDisplayItem {
     this.transformValue = IDENTITY.slice();
     this.dynamicScaleValue = IDENTITY.slice();
     this.dynamicHidingValue = IDENTITY.slice();
-    this.dynamicallyHidden = false;
+    this.hidden = false;
     this.viewTransformSets = 0;
     this.computes = 0;
     this.viewCalls = 0;
@@ -111,6 +120,12 @@ class FakeDisplayItem {
     return this.viewValue;
   }
   viewTransform() { return this.viewTransformValue.slice(); }
+  transform() { return this.transformValue.slice(); }
+  dynamicallyHidden() { return this.hidden; }
+  valueForKey_(key) {
+    if (key === "_view") return this.viewValue;
+    throw new Error("no key " + key);
+  }
   setViewTransform_(t) { this.viewTransformValue = Array.from(t); this.viewTransformSets++; this._updateComputedTransform(); }
   setTransform_(t) { this.transformValue = Array.from(t); this._updateComputedTransform(); }
   setDynamicScaleTransform_(t) { this.dynamicScaleValue = Array.from(t); this._updateComputedTransform(); }
@@ -124,14 +139,15 @@ class FakeDisplayItem {
   applyComputedTransform() {
     this.computes++;
     if (!this.viewValue) return;
-    if (this.dynamicallyHidden) {
+    if (this.hidden) {
       this.viewValue.transformValue = this.dynamicHidingValue.slice();
       return;
     }
     this.viewValue.transformValue = concat(this.dynamicScaleValue, concat(this.viewTransformValue, this.transformValue));
   }
   respondsToSelector_(sel) {
-    return sel === "identifier" || sel === "containerView" || sel === "view" || sel === "viewTransform" || sel === "setViewTransform:";
+    return sel === "identifier" || sel === "containerView" || sel === "view" || sel === "viewTransform" || sel === "setViewTransform:"
+      || sel === "transform" || sel === "dynamicallyHidden" || sel === "valueForKey:";
   }
 }
 
@@ -433,12 +449,10 @@ test("display items: SpringBoard's transform reset keeps size and offsets", () =
   assertTransform(scene.network, 1.05, 10, 0, "the 5G+ label follows cellular");
   assertTransform(scene.battery, 1.1, 10, 0);
   assertTransform(scene.percent, 1.1, 10, 0, "the battery percent label moves with the battery");
-  assertViewTransform(scene.items.clock, 1.05, -10, 0);
-  assertViewTransform(scene.items.bell, 1.05, -10, 0);
-  assertViewTransform(scene.items.cellular, 1.05, 10, 0);
-  assertViewTransform(scene.items.network, 1.05, 10, 0);
-  assertViewTransform(scene.items.battery, 1.1, 10, 0);
-  assertViewTransform(scene.items.percent, 1.1, 10, 0);
+  for (const key of Object.keys(scene.items)) {
+    assertViewTransform(scene.items[key], 1, 0, 0, "viewTransform is SpringBoard's own state");
+    assert.equal(scene.items[key].viewTransformSets, 0, "the tweak never writes viewTransform");
+  }
 
   // -[STUIStatusBar _fixupDisplayItemAttributes]: SpringBoard resets every display item's transform to identity
   for (const key of Object.keys(scene.items)) scene.items[key].setTransform_(IDENTITY);
@@ -448,19 +462,30 @@ test("display items: SpringBoard's transform reset keeps size and offsets", () =
   assertTransform(scene.network, 1.05, 10, 0);
   assertTransform(scene.battery, 1.1, 10, 0);
   assertTransform(scene.percent, 1.1, 10, 0);
-  assertViewTransform(scene.items.clock, 1.05, -10, 0, "viewTransform is not part of the reset");
 
   // Dynamic Island scale and hide animations: SpringBoard multiplies its own transform with ours
   scene.items.clock.setDynamicScaleTransform_([0.8, 0, 0, 0.8, 0, 0]);
   assertTransform(scene.clock, 1.05 * 0.8, -10, 0, "the animation transform is composed with ours");
-  scene.items.clock.dynamicallyHidden = true;
+  scene.items.clock.hidden = true;
   scene.items.clock.setDynamicHidingTransform_([0.5, 0, 0, 0.5, 0, 0]);
-  assertTransform(scene.clock, 0.5, 0, 0, "a hidden item follows the hiding transform");
-  scene.items.clock.dynamicallyHidden = false;
+  assertTransform(scene.clock, 0.5, 0, 0, "a hidden item follows the hiding transform alone");
+  scene.items.clock.hidden = false;
   scene.items.clock.setDynamicScaleTransform_(IDENTITY);
   assertTransform(scene.clock, 1.05, -10, 0, "after the animation the size and offsets are back");
-  assertViewTransform(scene.items.clock, 1.05, -10, 0, "viewTransform was never touched");
-  assert.ok(!/display item:|viewTransform:/.test(env.logs.join("\n")));
+  assert.ok(!/display error:/.test(env.logs.join("\n")));
+});
+
+test("display items: SpringBoard's own viewTransform animation is kept, not overwritten", () => {
+  const env = new FakeEnv().run();
+  const scene = displayScene(env);
+  env.advance(12000);
+  applyPreset(env);
+  // e.g. the Dynamic Island or Control Center transition animates viewTransform itself
+  scene.items.clock.setViewTransform_([0.9, 0, 0, 0.9, 5, 0]);
+  assertViewTransform(scene.items.clock, 0.9, 5, 0, "SpringBoard's viewTransform is not overwritten");
+  assert.deepEqual(rounded(scene.clock.transformValue), rounded(concat([0.9, 0, 0, 0.9, 5, 0], [1.05, 0, 0, 1.05, -10, 0])), "our transform is composed on top of SpringBoard's");
+  scene.items.clock.setViewTransform_(IDENTITY);
+  assertTransform(scene.clock, 1.05, -10, 0, "after the animation the offsets are back");
 });
 
 test("display items: a status bar built after the settings are set gets them at once", () => {
@@ -490,10 +515,13 @@ test("display items: a status bar built after the settings are set gets them at 
   assertTransform(cellular, 1.05, 10, 0);
   assertTransform(network, 1.05, 10, 0);
   assertTransform(battery, 1.1, 10, 0);
-  for (const item of items) assert.ok(item.viewTransformSets > 0, "the transform lives in the display item's viewTransform");
+  for (const item of items) {
+    assert.equal(item.viewTransformSets, 0, "the tweak leaves viewTransform alone");
+    assertViewTransform(item, 1, 0, 0);
+  }
 });
 
-test("display items: switch off clears viewTransform, switch on applies it again", () => {
+test("display items: switch off clears the transform, switch on applies it again", () => {
   const env = new FakeEnv().run();
   const scene = displayScene(env);
   env.advance(12000);
@@ -504,14 +532,11 @@ test("display items: switch off clears viewTransform, switch on applies it again
 
   env.setSwitch(false);
   for (const key of Object.keys(scene.items)) {
-    assertViewTransform(scene.items[key], 1, 0, 0, "off restores the identity viewTransform");
     assertIdentity(scene.items[key].viewValue, "off restores the original view transform");
+    assertViewTransform(scene.items[key], 1, 0, 0, "viewTransform stays SpringBoard's");
   }
   env.advance(15000);
-  for (const key of Object.keys(scene.items)) {
-    assertViewTransform(scene.items[key], 1, 0, 0, "nothing is applied while the tweak is off");
-    assertIdentity(scene.items[key].viewValue);
-  }
+  for (const key of Object.keys(scene.items)) assertIdentity(scene.items[key].viewValue, "nothing is applied while the tweak is off");
 
   env.setSwitch(true);
   assertTransform(scene.clock, 1.05, -10, 0);
@@ -545,16 +570,12 @@ test("display items: the identifier names the element; inactive and unrelated it
 
   applyPreset(env);
   assertTransform(bell, 1.05, -10, 0, "quiet-mode bell is the clock");
-  assertViewTransform(bellItem, 1.05, -10, 0);
   assertTransform(wifi, 1.05, 10, 0, "wifi item by identifier");
-  assertViewTransform(wifiItem, 1.05, 10, 0);
   assertTransform(cellular, 1.05, 10, 0, "cellular item by view class");
-  assertViewTransform(cellularItem, 1.05, 10, 0);
-  assertIdentity(location, "the location indicator is not one of the four elements");
-  assertViewTransform(locationItem, 1, 0, 0, "unrelated display items keep the identity viewTransform");
-  assertViewTransform(offscreen, 1.05, -10, 0, "an off-screen display item gets the transform without a view");
+  assertIdentity(location, "the location indicator item here is not one of the four elements");
+  for (const item of [bellItem, wifiItem, locationItem, offscreen, cellularItem]) assertViewTransform(item, 1, 0, 0);
   assert.equal(offscreen.viewCalls, 0, "the view of an inactive display item is never asked for");
-  assert.ok(!/display item:|viewTransform:/.test(env.logs.join("\n")));
+  assert.ok(!/display error:/.test(env.logs.join("\n")));
 });
 
 test("display items: a view created lazily inside the hook is registered once", () => {
@@ -569,14 +590,13 @@ test("display items: a view created lazily inside the hook is registered once", 
   const item = env.displayItem({ container: fg, makeView: () => battery });
   item._updateComputedTransform();
   assertTransform(battery, 1.1, 10, 0);
-  assertViewTransform(item, 1.1, 10, 0);
-  assert.equal(item.viewTransformSets, 1, "viewTransform is written once");
+  assert.equal(item.viewTransformSets, 0, "viewTransform is left to SpringBoard");
   item.setTransform_(IDENTITY);
   assertTransform(battery, 1.1, 10, 0, "the lazy view keeps its size after a reset");
-  assert.ok(!/display item:|viewTransform:/.test(env.logs.join("\n")));
+  assert.ok(!/display error:/.test(env.logs.join("\n")));
 });
 
-test("display items: neutral defaults do not touch viewTransform", () => {
+test("display items: neutral defaults do not touch viewTransform or the view", () => {
   const env = new FakeEnv().run();
   const scene = displayScene(env);
   env.advance(15000);
@@ -587,6 +607,77 @@ test("display items: neutral defaults do not touch viewTransform", () => {
     assertIdentity(item.viewValue);
   }
   for (const v of [scene.clock, scene.bell, scene.cellular, scene.network, scene.battery, scene.percent]) assert.equal(v.transformSets, 0);
+});
+
+test("display items: the tick puts the transform back after SpringBoard overwrites the view directly", () => {
+  const env = new FakeEnv().run();
+  const scene = displayScene(env);
+  env.advance(12000);
+  applyPreset(env);
+  assertTransform(scene.clock, 1.05, -10, 0);
+
+  // SpringBoard sets the view's transform itself, without going through the display item
+  scene.clock.transformValue = [0.5, 0, 0, 0.5, 0, 0];
+  env.advance(1000);
+  assert.deepEqual(rounded(scene.clock.transformValue), rounded(concat([0.5, 0, 0, 0.5, 0, 0], [1.05, 0, 0, 1.05, -10, 0])), "our transform is composed onto SpringBoard's");
+
+  // while a UIView animation is in flight the tick leaves the view alone
+  scene.clock.transformValue = [0.7, 0, 0, 0.7, 0, 0];
+  scene.clock.animations = ["transform"];
+  env.advance(1000);
+  assert.deepEqual(rounded(scene.clock.transformValue), [0.7, 0, 0, 0.7, 0, 0], "an animation in flight owns the view");
+  scene.clock.animations = [];
+  env.advance(1000);
+  assert.deepEqual(rounded(scene.clock.transformValue), rounded(concat([0.7, 0, 0, 0.7, 0, 0], [1.05, 0, 0, 1.05, -10, 0])), "after the animation the tick restores the size and offsets");
+});
+
+test("overlay status bars (Control Center, Cover Sheet) are left alone", () => {
+  const env = new FakeEnv().run();
+  const win = env.view("SBCoverSheetWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const clock = fg.add(env.view("STUIStatusBarStringView", { text: "6:29" }));
+  const battery = fg.add(env.view("STUIStatusBarStaticBatteryView"));
+  env.roots.push(win);
+  const items = [
+    env.displayItem({ identifier: "STUIStatusBarTimeItem/time.time", view: clock, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarBatteryItem/staticIcon.staticIcon", view: battery, container: fg }),
+  ];
+  for (const item of items) item._updateComputedTransform();
+  env.advance(12000);
+  applyPreset(env);
+  assertIdentity(clock, "the Cover Sheet clock is not transformed");
+  assertIdentity(battery, "the Cover Sheet battery is not transformed");
+  for (const item of items) assertViewTransform(item, 1, 0, 0);
+  assert.match(env.logs.join("\n"), /skip SBCoverSheetWindow/);
+});
+
+test("Focus, Do Not Disturb, sleep and silent indicators follow the clock", () => {
+  const env = new FakeEnv().run();
+  const win = env.view("UIWindow");
+  const bar = win.add(env.view("STUIStatusBar"));
+  const fg = bar.add(env.view("STUIStatusBarForegroundView"));
+  const clock = fg.add(env.view("STUIStatusBarStringView", { text: "6:29" }));
+  const quiet = fg.add(env.view("STUIStatusBarImageView"));
+  const silence = fg.add(env.view("STUIStatusBarImageView"));
+  const focus = fg.add(env.view("STUIStatusBarImageView"));
+  const sleep = fg.add(env.view("STUIStatusBarImageView"));
+  const alarm = fg.add(env.view("STUIStatusBarImageView"));
+  const hint = fg.add(env.view("STUIStatusBarImageView", { label: "Не беспокоить" }));
+  env.roots.push(win);
+  const items = [
+    env.displayItem({ identifier: "STUIStatusBarTimeItem/time.time", view: clock, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarIndicatorQuietModeItem/quietMode.quietMode", view: quiet, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarIndicatorRingerSilenceItem/ringerSilence.ringerSilence", view: silence, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarIndicatorFocusItem/focus.focus", view: focus, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarIndicatorFocusSleepItem/sleep.sleep", view: sleep, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarIndicatorAlarmItem/alarm.alarm", view: alarm, container: fg }),
+    env.displayItem({ identifier: "STUIStatusBarIndicatorDNDItem/dnd.dnd", view: hint, container: fg }),
+  ];
+  for (const item of items) item._updateComputedTransform();
+  env.advance(12000);
+  applyPreset(env);
+  for (const v of [clock, quiet, silence, focus, sleep, alarm, hint]) assertTransform(v, 1.05, -10, 0, "mode indicators travel with the clock");
 });
 
 test("clock with a silent-mode attachment is still a clock", () => {
