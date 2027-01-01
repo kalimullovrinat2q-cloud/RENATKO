@@ -16,4 +16,4 @@ jobs:
       - name: Source build is in sync with docs/
         run: node tools/build.mjs --check
       - name: Tweak tests
-        run: node --test tests/
+        run: node --test

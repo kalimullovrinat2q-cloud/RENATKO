@@ -18,7 +18,7 @@
 | `tools/icons.mjs` | рисует иконки PNG без зависимостей |
 | `tests/` | тесты твика на фейковом SpringBoard + проверка, что `docs/` собран из актуальных исходников |
 | `docs/` | сайт и собранный источник для GitHub Pages (`index.html`, `styles.css`, `app.js`, `repo.json`, `packages/`, `icons/`) |
-| `.github/workflows/ci.yml` | CI: `node tools/build.mjs --check` и `node --test tests/` |
+| `.github/workflows/ci.yml` | CI: `node tools/build.mjs --check` и `node --test` |
 
 ## Установка
 
@@ -77,7 +77,7 @@
 ```bash
 node tools/build.mjs          # source/ → docs/repo.json, docs/packages/, docs/icons/
 node tools/icons.mjs          # перерисовать иконки
-node --test tests/            # тесты твика + проверка сборки
+node --test            # тесты твика + проверка сборки
 node tools/build.mjs --check  # убедиться, что docs/ не отстал от source/
 ```
 

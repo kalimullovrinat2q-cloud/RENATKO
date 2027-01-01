@@ -1,5 +1,5 @@
 // Runs source/tweaks/StatusBarSizer/tweak.js against a fake jinsb + SpringBoard status bar hierarchy.
-//   node --test tests/
+//   node --test
 
 import test from "node:test";
 import assert from "node:assert/strict";
