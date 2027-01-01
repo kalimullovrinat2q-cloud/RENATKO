@@ -4,8 +4,9 @@
 
 Репозиторий одновременно — **сайт** (GitHub Pages из `docs/`) и **источник для jinsb**: в `docs/` лежат `repo.json`, пакеты и иконки, поэтому один и тот же адрес открывается в браузере и добавляется в jinsb как источник.
 
-- Сайт: `https://<username>.github.io/RENATKO/`
-- Источник для jinsb: тот же адрес
+- Сайт: https://kalimullovrinat2q-cloud.github.io/RENATKO/
+- Репозиторий: https://github.com/kalimullovrinat2q-cloud/RENATKO
+- Источник для jinsb: тот же адрес, что у сайта
 - Первый твик: **StatusBarSizer 1.0** — размер и отступы часов, батареи, Wi-Fi и сотовой связи в статус-баре
 
 ## Что внутри
@@ -22,7 +23,7 @@
 ## Установка
 
 1. Установи **jinsb** на iOS 27.0–27.2.x: собери IPA из [34306/jinsb](https://github.com/34306/jinsb) (arm64e, не LiveContainer).
-2. В jinsb открой **Sources** → **+** → вставь адрес источника: `https://<username>.github.io/RENATKO/`.
+2. В jinsb открой **Sources** → **+** → вставь адрес источника: `https://kalimullovrinat2q-cloud.github.io/RENATKO/`.
 3. Найди **StatusBarSizer** → **Install** → **Inject**.
 4. **Tweaks → StatusBarSizer** — 12 ползунков.
 
@@ -84,11 +85,7 @@ node tools/build.mjs --check  # убедиться, что docs/ не отста
 
 **Новый твик:** создай `source/tweaks/<Name>/package.json` и `tweak.js` (по образцу `source/tweaks/StatusBarSizer`), при желании `icon.png`, затем `node tools/build.mjs`. Формат описан в `source_template/README.md` из jinsb: `package.json` (`id`, `name`, `version`, `author`, `section`, `description`, `prefs`), `tweak.js`, `icon.png`.
 
-**Публикация на GitHub Pages:**
-
-1. Запушь репозиторий на GitHub (ветка `main`).
-2. Settings → Pages → Deploy from a branch → `main` → `/docs` → Save.
-3. Через минуту сайт и источник будут доступны по адресу `https://<username>.github.io/RENATKO/`. Сайт сам подставит этот адрес в инструкции и в кнопки копирования; ссылки на GitHub определятся из адреса страницы. Если репозиторий лежит не в `docs/` или хочется свой адрес — задай `CONFIG.repo` / `CONFIG.sourceUrl` в начале `docs/app.js`.
+**Публикация на GitHub Pages:** репозиторий уже опубликован — сайт и источник доступны по адресу https://kalimullovrinat2q-cloud.github.io/RENATKO/ (Pages: ветка `main`, папка `/docs`). Сайт сам подставляет этот адрес в инструкции и кнопки копирования, а ссылки на GitHub определяет из адреса страницы. Для форка: Settings → Pages → Deploy from a branch → `main` → `/docs`. Если репозиторий лежит не в `docs/` или нужен свой адрес — задай `CONFIG.repo` / `CONFIG.sourceUrl` в начале `docs/app.js`.
 
 ## Кредиты
 
